@@ -12,16 +12,18 @@ INSTALL_TEST := install.test.sh
 VERSION_CHK  := check-version.sh
 VERSION_TEST := check-version.test.sh
 GENERATOR    := generate-excludes.sh
+KNOBS_GEN    := generate-knobs.sh
 REGISTRY     := secret-excludes.registry
 # shasum -a 256 is the macOS/BSD fallback; both emit "<hash>  <file>".
 SHA256       := $(shell if command -v sha256sum >/dev/null 2>&1; then printf sha256sum; else printf 'shasum -a 256'; fi)
 
-.PHONY: help check-syntax check-generated generate-excludes check-version check-version-test check-hook check-install check-checksums check-installed-hook test checksums install uninstall
+.PHONY: help check-syntax check-generated generate-excludes generate-knobs check-version check-version-test check-hook check-install check-checksums check-installed-hook test checksums install uninstall
 
 help:  ## list targets
 	@printf 'quad targets (single source of truth for install/test):\n'
 	@printf '  make test                  run every local gate\n'
 	@printf '  make generate-excludes     regenerate deny-list copies from secret-excludes.registry\n'
+	@printf '  make generate-knobs        regenerate knob docs from prepare-commit-msg constants\n'
 	@printf '  make checksums             regenerate checksums.txt after a hook/installer edit\n'
 	@printf '  make install [ARGS]        run install.sh (global by default)\n'
 	@printf '  make uninstall [ARGS]      run install.sh --uninstall (e.g. ARGS="--dir PATH")\n'
@@ -36,12 +38,17 @@ check-syntax:  ## bash -n on all shell scripts
 	bash -n $(VERSION_CHK)
 	bash -n $(VERSION_TEST)
 	bash -n $(GENERATOR)
+	bash -n $(KNOBS_GEN)
 
-check-generated:  ## generated deny-list blocks match the registry
+check-generated:  ## generated deny-list and knob blocks match their sources
 	bash $(GENERATOR) --check
+	bash $(KNOBS_GEN) --check
 
 generate-excludes:  ## regenerate the four deny-list copies from the registry
 	bash $(GENERATOR)
+
+generate-knobs:  ## regenerate knob docs from the hook constants
+	bash $(KNOBS_GEN)
 
 check-version:  ## release-bearing vX.Y.Z references (install.sh, README.md) match TAG
 	bash $(VERSION_CHK)

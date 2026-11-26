@@ -76,22 +76,23 @@ fifo message file, an unparseable or oversized API response, an unwritable messa
 a backend tool failure (mktemp/jq/mv), an unsafe or unset key — the hook prints a one-line
 reason to stderr and exits 0 without modifying your message. On `SKIP_AI_COMMIT=1`, `-m`/merge/squash/amend, a message file that already has content, or an empty staged diff it exits 0 silently. Either way, the commit behaves exactly as if the hook weren't installed.
 
+<!-- BEGIN GENERATED KNOBS -->
 The draft is post-processed once: trailing dangling connector words (e.g. a response ending in
 "and the") are dropped, and the body is re-wrapped to 82 columns while the subject line is left
 as the model wrote it.
 
-| Variable                  | Default                 | Meaning                                             |
-| ------------------------- | ----------------------- | --------------------------------------------------- |
-| `GEMINI_API_KEY`          | —                       | Required. Sent to curl via stdin config, never argv |
-| `GEMINI_MODEL`            | `gemini-3.5-flash-lite` | Model ID                                            |
-| `GEMINI_MAX_INPUT_TOKENS` | `8000`                  | Input token budget; derives the diff cap            |
-| `GEMINI_MAX_DIFF_CHARS`   | (derived: `18000`)      | Manual cap override; may only narrow the budget     |
-| `GEMINI_TIMEOUT`          | `20`                    | Seconds before curl gives up                        |
-| `GEMINI_DETAIL_LEVEL`     | `minimal`               | Detail tier: `minimal` \| `standard` \| `detailed`  |
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | — | Required. Sent to curl via stdin config, never argv |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Model ID |
+| `GEMINI_MAX_INPUT_TOKENS` | `8000` | Input token budget; derives the diff cap |
+| `GEMINI_MAX_DIFF_CHARS` | (derived: `18000`) | Manual cap override; may only narrow the budget |
+| `GEMINI_TIMEOUT` | `20` | Seconds before curl gives up |
+| `GEMINI_DETAIL_LEVEL` | `minimal` | Detail tier: `minimal` \| `standard` \| `detailed` |
 
 Knob fallbacks: values that are non-numeric, zero-style (e.g. `00`), or oversized fall back to the
-default (`>9`-digit token budget, `>15`-digit diff, `>2`-digit timeout). An invalid `GEMINI_MODEL`
-id warns and falls back to `gemini-3.5-flash-lite`.
+default (`>9`-digit token budget, `>15`-digit diff, `>2`-digit timeout). An invalid
+`GEMINI_MODEL` id warns and falls back to `gemini-3.5-flash-lite`.
 
 The diff cap is derived from the input token budget rather than fixed, so it tracks your plan
 tier: `cap = GEMINI_MAX_INPUT_TOKENS * 3 - 6000`, floored at 2000 characters. The default 8000
@@ -106,6 +107,7 @@ Setting `GEMINI_MAX_DIFF_CHARS` explicitly overrides the derived value but can o
 larger value is clamped down, because the token budget is the hard ceiling. If the cap falls
 mid-line, the raw slice is used and the truncation note says so; the note also names the token
 budget that caused the cut. API responses over 10 MiB are refused by curl.
+<!-- END GENERATED KNOBS -->
 
 Staged secret/credential material is excluded from the diff sent to the API, matched
 at any depth (root and nested), case-insensitively. The generated deny-list is:
@@ -137,6 +139,7 @@ commands. Run every local gate with:
 ```sh
 make test                  # syntax, generated-block drift, version, suites, checksums
 make generate-excludes     # regenerate the four deny-list copies from the registry
+make generate-knobs        # regenerate knob docs from the hook constants
 make check-installed-hook  # dogfooding: does the installed hook match checksums.txt?
 make help                  # all targets (install, uninstall, checksums, ...)
 ```

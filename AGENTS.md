@@ -65,6 +65,7 @@ Unrelated docs may quote historical versions without blocking a bump.
   sentinel matrix are generated from `secret-excludes.registry` by `make generate-excludes`;
   edit only the registry, never the generated blocks.
 - API key goes to curl via `-K -` on stdin, never argv (keeps it out of `ps`). Don't "simplify" this.
+<!-- BEGIN GENERATED KNOB CONTRACT -->
 - Diff cap is derived from an **input-token budget**, not a blind constant:
   `cap_chars = GEMINI_MAX_INPUT_TOKENS * 3 - 6000` (floored at 2000), because the diff has to fit
   the plan tier's input quota — a fixed 30000 chars can blow a free-tier per-minute budget and
@@ -97,6 +98,7 @@ Unrelated docs may quote historical versions without blocking a bump.
 - `GEMINI_DETAIL_LEVEL` picks the detail tier sent in the prompt: `minimal` (default) | `standard`
   | `detailed` (case-insensitive); anything unrecognized warns and falls back to minimal. It does
   not alter the message text.
+<!-- END GENERATED KNOB CONTRACT -->
 
 ## Verify
 
@@ -113,6 +115,9 @@ Unrelated docs may quote historical versions without blocking a bump.
   `make generate-excludes` rewrites all four and `make check-generated` (part of `make test`)
   fails on a stale block. Never hand-edit a generated block. The hook stays self-contained,
   so the release has no runtime dependency on the registry.
+- The knob reference in README.md and AGENTS.md is generated from the constants in
+  `prepare-commit-msg` by `make generate-knobs`; `make check-generated` (part of `make test`)
+  fails on a stale block. Edit the hook constants, never the generated blocks.
 - Deps: `bash`. The installer needs `curl`, `git`, `awk`, `sed`, `sort`, `find`, and
   `sha256sum` (or `shasum` on BSD/macOS) — checked up front, exit 1 if missing — plus
   `mktemp`, `mkdir`, `cp`, `chmod` and `mv` (unchecked; install fails without them). The
