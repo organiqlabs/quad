@@ -153,6 +153,29 @@ if [ $rc -eq 0 ] && cmp -s "$REPO/prepare-commit-msg" "$d/home/.config/git/hooks
   ok "older quad hook: upgraded in place with backup, no --force needed"
 else bad "older quad hook: upgraded in place with backup, no --force needed (rc=$rc)"; fi
 
+# 9c. A foreign hook that merely mentions GEMINI_API_KEY is not ours: refused without
+# --force even though it shares that env-var contract with the published hook.
+d="$(mk_env t9c)"; mkdir -p "$d/home/.config/git/hooks"
+printf '#!/bin/sh\n# My own Gemini hook; reads GEMINI_API_KEY\necho foreign\n' > "$d/home/.config/git/hooks/prepare-commit-msg"
+chmod +x "$d/home/.config/git/hooks/prepare-commit-msg"
+out="$(run "$d" 2>"$d/err")"; rc=$?
+if [ $rc -eq 1 ] && grep -q 'refusing to overwrite without --force' "$d/err" \
+   && grep -q 'My own Gemini hook' "$d/home/.config/git/hooks/prepare-commit-msg"; then
+  ok "foreign hook mentioning GEMINI_API_KEY: refused without --force"
+else bad "foreign hook mentioning GEMINI_API_KEY: refused without --force (rc=$rc)"; fi
+
+# 9d. A pre-marker legacy quad/hoosky hook is still upgraded without --force: the
+# explicit marker is new, so existing installations need a one-time migration path.
+d="$(mk_env t9d)"; mkdir -p "$d/home/.config/git/hooks"
+sed -e '/^# quad-hook-signature: managed$/d' -e "s/printf 'quad: %s/printf 'hoosky: %s/" \
+  "$REPO/prepare-commit-msg" > "$d/home/.config/git/hooks/prepare-commit-msg"
+chmod +x "$d/home/.config/git/hooks/prepare-commit-msg"
+out="$(run "$d" 2>"$d/err")"; rc=$?
+if [ $rc -eq 0 ] && cmp -s "$REPO/prepare-commit-msg" "$d/home/.config/git/hooks/prepare-commit-msg" \
+   && printf '%s' "$out" | grep -q 'upgrading'; then
+  ok "legacy pre-marker hook: upgraded in place without --force"
+else bad "legacy pre-marker hook: upgraded in place without --force (rc=$rc)"; fi
+
 # 10. Uninstall: hook moved aside; the hooksPath quad set is removed so per-repo hooks work again
 d="$(mk_env t10)"
 run "$d" >/dev/null 2>&1

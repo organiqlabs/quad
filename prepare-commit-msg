@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# quad-hook-signature: managed
 # .git/hooks/prepare-commit-msg
 # Install as .git/hooks/prepare-commit-msg.
 # Drafts a commit message from the staged diff using one Gemini request.

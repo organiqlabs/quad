@@ -222,10 +222,17 @@ repo_hooks_dir() {  # <repo> -> absolute hooks dir
   case "$hd" in /*) printf '%s\n' "$hd" ;; *) printf '%s\n' "$1/$hd" ;; esac
 }
 
-looks_like_quad_hook() {  # <file> -> 0 when the file carries quad's signature
-  # The GEMINI_API_KEY contract is stable across quad releases and foreign hooks
-  # are unlikely to reference it; the checksum stays the authority for uninstall.
-  grep -q 'GEMINI_API_KEY' "$1" 2>/dev/null
+looks_like_quad_hook() {  # <file> -> 0 when the file was published by quad
+  # Ownership is an explicit, namespaced marker in the published hook, not a shared
+  # env-var name: a foreign Gemini hook mentioning GEMINI_API_KEY used to be backed
+  # up and overwritten as an upgrade without --force.
+  # Pre-marker releases are recognised only by our own historical warning prefix and
+  # migrate to the marker on their next upgrade; that fallback is deliberately not
+  # the generic GEMINI_API_KEY contract.
+  grep -q '^# quad-hook-signature: managed$' "$1" 2>/dev/null && return 0
+  grep -q "^warn() { printf 'quad: %s" "$1" 2>/dev/null && return 0
+  grep -q "^warn() { printf 'hoosky: %s" "$1" 2>/dev/null && return 0
+  return 1
 }
 
 file_sum() {
