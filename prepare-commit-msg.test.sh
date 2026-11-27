@@ -421,9 +421,10 @@ else
   fi
 fi
 
-# 9e. Request payload: the unquoted heredoc must carry the static prompt and the staged
-# diff. Literal backticks in it used to abort as command substitution and send
-# {"text":""} with a bash syntax error, which the outcome-only tests above cannot see.
+# 9e. Request payload: the assembled prompt must carry the static text and the staged
+# diff. Literal backticks in the payload used to abort an unquoted heredoc as command
+# substitution and send {"text":""} with a bash syntax error, which the outcome-only
+# tests above cannot see.
 r=$(make_repo payload); m=$(fresh_msg "$r")
 rc=$(run_hook "$r" "$m" "" GEMINI_API_KEY=fake PATH="$STUB_BIN:/usr/bin:/bin" CAPTURE_FILE="$r/body.json")
 body="$(jq -r '.contents[0].parts[0].text // empty' "$r/body.json" 2>/dev/null)"
@@ -437,6 +438,44 @@ if [ "$rc" = 0 ] && [ -n "$body" ] \
 else
   bad "request body carries prompt and staged diff (rc=$rc, bytes=${#body})"
 fi
+
+# 9f. Rendered-prompt fidelity: hostile diff text must reach the request byte for byte.
+# A builder that spliced a value into a printf format or evaluated it would expand
+# ${...}/$X, run backticks and $(...), and mangle or drop the line; pin the verbatim text
+# and the absence of any side effect.
+r=$(make_repo hermetic); m=$(fresh_msg "$r")
+printf '%s\n' 'keep ${BRANCH} and $HOME literal' \
+  "tick \`touch $ROOT/pwned-tick\` literal" \
+  "paren \$(touch $ROOT/pwned-paren) literal" \
+  'percent %s and backslash \n literal' > "$r/hostile.txt"
+git -C "$r" add hostile.txt
+rc=$(run_hook "$r" "$m" "" GEMINI_API_KEY=fake PATH="$STUB_BIN:/usr/bin:/bin" CAPTURE_FILE="$r/body.json")
+jq -r '.contents[0].parts[0].text // empty' "$r/body.json" > "$r/body.txt" 2>/dev/null
+hc=0
+[ "$rc" = 0 ] || hc=1
+[ -s "$r/body.txt" ] || hc=1
+grep -qF '${BRANCH}' "$r/body.txt" || hc=1
+grep -qF '$HOME' "$r/body.txt" || hc=1
+grep -qF "touch $ROOT/pwned-tick" "$r/body.txt" || hc=1
+grep -qF "touch $ROOT/pwned-paren" "$r/body.txt" || hc=1
+grep -qF 'percent %s and backslash \n literal' "$r/body.txt" || hc=1
+[ ! -e "$ROOT/pwned-tick" ] || hc=1
+[ ! -e "$ROOT/pwned-paren" ] || hc=1
+grep -qE 'command substitution|syntax error' "$ROOT/stderr" && hc=1
+if [ "$hc" = 0 ]; then ok "prompt carries shell metacharacters verbatim (no expansion, no substitution)"; else bad "prompt built hermetically (hc=$hc, rc=$rc)"; fi
+
+# 9g. Prompt-build invariant, encoded as a check instead of trusted to a comment. Static
+# prompt text is only safe when nothing interprets it, which holds when the block opens no
+# UNQUOTED heredoc and every printf format is single-quoted (a `$`, a backtick or a CR in
+# a single-quoted format is literal). An unquoted heredoc meant a single shell-active
+# character added to a static prompt line could blank or corrupt every request.
+blk="$ROOT/build-request.txt"
+sed -n '/^# --- Build request/,/^jq -n --rawfile p/p' "$HOOK" > "$blk"
+bc=0
+[ -s "$blk" ] || bc=1
+grep -qE '<<-?[A-Za-z]' "$blk" && bc=1
+{ grep -E '^[[:space:]]*printf ' "$blk" | grep -qvE "^[[:space:]]*printf '" ; } && bc=1
+if [ "$bc" = 0 ]; then ok "prompt builder has no unquoted heredoc or unquoted printf format"; else bad "prompt builder hermetic by construction (bc=$bc)"; fi
 
 # 10. API error payload: warn (with API message), exit 0, file untouched
 printf '{"error":{"message":"bad key"}}' > "$ROOT/err.json"
@@ -1100,7 +1139,7 @@ if ! grep -qE '^feat' "$m" && grep -q '^# Please enter' "$m"; then untouched_i=1
 if [ "$rc_int" = 130 ] && [ "$untouched_i" = 1 ]; then ok "INT in flight: exit 130, message unchanged"; else bad "INT in flight: exit 130 (rc=$rc_int)"; fi
 
 # Prompt shell-safety, observed on the rendered request: a CR, an unexpanded ${...},
-# or a stray backtick in the unquoted heredoc would mangle or empty the prompt.
+# or a stray backtick would mangle the request if any of it were re-parsed by the shell.
 r=$(make_repo promptrender); m=$(fresh_msg "$r")
 rc=$(run_hook "$r" "$m" "" GEMINI_API_KEY=fake PATH="$STUB_BIN:/usr/bin:/bin" CAPTURE_FILE="$r/prompt.json")
 if [ "$rc" = 0 ] && grep -qF 'Diff stat:' "$r/prompt.json" \

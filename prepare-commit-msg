@@ -295,27 +295,26 @@ fi
 RECENT="$(git log -5 --pretty=format:'%s' 2>/dev/null || true)"
 
 # --- Build request
-# AUDIT WARNING: the heredoc below is UNQUOTED by design — ${BRANCH}, ${RECENT},
-# ${STAT}, ${DIFF}, ${NOTE}, and the knob expansions are spliced in here. That means
-# the static text must contain NOTHING the shell would expand or substitute:
-# no bare $, no backticks, no \r. If you add static prompt text, keep it shell-clean.
-cat > "$TMP/prompt.txt" <<EOF
-A commit message is permanent technical documentation. Make a well formatted commit with a
-**wrapped, meaningful Subject~${SUBJECT_WRAP_WIDTH} line & Body~${BODY_WRAP_WIDTH}; follow the required detail level below for structure**
-
-Required detail level (${DETAIL}): ${DETAIL_TEXT}
-
-Branch: ${BRANCH}
-Recent commit subjects (match their style where sensible):
-${RECENT}
-
-Diff stat:
-${STAT}
-
-Staged diff:
-${DIFF}
-${NOTE}
-EOF
+# The prompt is assembled, not interpolated: the static skeleton is always a printf
+# ARGUMENT (or a format holding nothing but %s), and every dynamic value — diff, stat,
+# branch, recent subjects, knobs — is passed as its own %s argument. No repository text
+# is ever re-parsed by the shell, so a `$`, a backtick, `$(...)` or a literal \r inside
+# the diff can neither be expanded nor corrupt the request. Adding static text here is
+# safe as long as it goes in as an argument; a format string must keep only %s and \n.
+{
+  printf '%s\n' 'A commit message is permanent technical documentation. Make a well formatted commit with a'
+  printf '**wrapped, meaningful Subject~%s line & Body~%s; follow the required detail level below for structure**\n\n' \
+    "$SUBJECT_WRAP_WIDTH" "$BODY_WRAP_WIDTH"
+  printf 'Required detail level (%s): %s\n\n' "$DETAIL" "$DETAIL_TEXT"
+  printf '%s %s\n' 'Branch:' "$BRANCH"
+  printf '%s\n' 'Recent commit subjects (match their style where sensible):'
+  printf '%s\n\n' "$RECENT"
+  printf '%s\n' 'Diff stat:'
+  printf '%s\n\n' "$STAT"
+  printf '%s\n' 'Staged diff:'
+  printf '%s\n' "$DIFF"
+  printf '%s\n' "$NOTE"
+} > "$TMP/prompt.txt"
 
 jq -n --rawfile p "$TMP/prompt.txt" '{contents:[{parts:[{text:$p}]}]}' > "$TMP/body.json" || { warn "could not build request payload; skipping"; exit 0; }
 
