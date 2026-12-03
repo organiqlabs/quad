@@ -67,7 +67,9 @@ Unrelated docs may quote historical versions without blocking a bump.
   sentinel matrix are generated from `secret-excludes.registry` by `make generate-excludes`;
   edit only the registry, never the generated blocks.
 - API key goes to curl via `-K -` on stdin, never argv (keeps it out of `ps`). Don't "simplify" this.
+
 <!-- BEGIN GENERATED KNOB CONTRACT -->
+
 - Diff cap is derived from an **input-token budget**, not a blind constant:
   `cap_chars = GEMINI_MAX_INPUT_TOKENS * 3 - 6000` (floored at 2000), because the diff has to fit
   the plan tier's input quota — a fixed 30000 chars can blow a free-tier per-minute budget and
@@ -100,18 +102,25 @@ Unrelated docs may quote historical versions without blocking a bump.
 - `GEMINI_DETAIL_LEVEL` picks the detail tier sent in the prompt: `minimal` (default) | `standard`
   | `detailed` (case-insensitive); anything unrecognized warns and falls back to minimal. It does
   not alter the message text.
+
 <!-- END GENERATED KNOB CONTRACT -->
 
 ## Verify
 
 - `make test` is the single source of truth for all local gates (defined in `Makefile`);
   `make help` lists the install/uninstall/checksums/generate-excludes/check-installed-hook
-  targets. Don't add a new install or test command to the docs without adding a Makefile target
-  first.
+  and check-release targets. Don't add a new install or test command to the docs without
+  adding a Makefile target first.
 - `make check-installed-hook` is the dogfooding drift guard: it compares the
   hooksPath-resolved installed hook against the published hash in `checksums.txt`. It is
   environment-dependent and deliberately outside `make test`. If it reports STALE, refresh
   the local copy with `install -m755 prepare-commit-msg "$(git rev-parse --git-path hooks)/prepare-commit-msg"`.
+- `make check-release` is the network release gate: it reads `TAG` via
+  `bash install.sh --print-tag`, fetches `checksums.txt`, `install.sh` and
+  `prepare-commit-msg` from that tag, verifies the published hashes, and performs a
+  throwaway `--dir` install in a scratch repo. It requires network access and
+  `curl`, `git`, `awk`, `grep`, `mktemp` and `cmp`. Run it after pushing a tag; it is
+  required by `RELEASING.md` and deliberately outside `make test` (offline).
 - The secret deny-list has four generated copies: hook `EXCLUDES`, the README and AGENTS
   lists, and the sentinel fixture. `secret-excludes.registry` is the only source of truth;
   `make generate-excludes` rewrites all four and `make check-generated` (part of `make test`)

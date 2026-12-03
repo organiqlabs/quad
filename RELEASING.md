@@ -89,15 +89,17 @@ Confirm the reader agrees before moving on: `bash install.sh --print-tag` must p
    the old hook. Call it out in the release notes.
 
 8. **Verify the published tag, not the worktree.** `install.test.sh` serves files from this
-   tree, so passing it proves nothing about what was pushed. From a clean directory:
+   tree, so passing it proves nothing about what was pushed. Run the network gate:
 
    ```sh
-   curl -fsSL "https://raw.githubusercontent.com/organiqlabs/quad/vX.Y.Z/checksums.txt"
-   curl -fsSL "https://raw.githubusercontent.com/organiqlabs/quad/vX.Y.Z/install.sh" | bash -n
+   make check-release
    ```
 
-   Confirm the printed hook hash equals the `sha256sum` of the hook at that tag, and do one
-   throwaway install (`--dir` into a scratch repo) so the real checksum verification runs.
+   It reads `TAG` through `bash install.sh --print-tag`, fetches `checksums.txt`, `install.sh`
+   and `prepare-commit-msg` from that tag, verifies the published hashes, and does a throwaway
+   `--dir` install in a scratch repo so the installer's own checksum verification runs against
+   the pushed files. It needs network access and is deliberately outside `make test`; a red
+   result means the tag is not safe to announce.
 
 ## Checklist
 
@@ -107,4 +109,4 @@ Confirm the reader agrees before moving on: `bash install.sh --print-tag` must p
 - [ ] `make test` green (all gates)
 - [ ] Commit contains everything above
 - [ ] Tag points at that commit and is pushed
-- [ ] Published tag verified from a clean directory
+- [ ] Published tag verified (`make check-release` green)

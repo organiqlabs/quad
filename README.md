@@ -80,18 +80,19 @@ a backend tool failure (mktemp/jq/mv), an unsafe or unset key — the hook print
 reason to stderr and exits 0 without modifying your message. On `SKIP_AI_COMMIT=1`, `-m`/merge/squash/amend, a message file that already has content, or an empty staged diff it exits 0 silently. Either way, the commit behaves exactly as if the hook weren't installed.
 
 <!-- BEGIN GENERATED KNOBS -->
+
 The draft is post-processed once: trailing dangling connector words (e.g. a response ending in
 "and the") are dropped, and the body is re-wrapped to 82 columns while the subject line is left
 as the model wrote it.
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `GEMINI_API_KEY` | — | Required. Sent to curl via stdin config, never argv |
-| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Model ID |
-| `GEMINI_MAX_INPUT_TOKENS` | `8000` | Input token budget; derives the diff cap |
-| `GEMINI_MAX_DIFF_CHARS` | (derived: `18000`) | Manual cap override; may only narrow the budget |
-| `GEMINI_TIMEOUT` | `20` | Seconds before curl gives up |
-| `GEMINI_DETAIL_LEVEL` | `minimal` | Detail tier: `minimal` \| `standard` \| `detailed` |
+| Variable                  | Default                 | Meaning                                             |
+| ------------------------- | ----------------------- | --------------------------------------------------- |
+| `GEMINI_API_KEY`          | —                       | Required. Sent to curl via stdin config, never argv |
+| `GEMINI_MODEL`            | `gemini-3.5-flash-lite` | Model ID                                            |
+| `GEMINI_MAX_INPUT_TOKENS` | `8000`                  | Input token budget; derives the diff cap            |
+| `GEMINI_MAX_DIFF_CHARS`   | (derived: `18000`)      | Manual cap override; may only narrow the budget     |
+| `GEMINI_TIMEOUT`          | `20`                    | Seconds before curl gives up                        |
+| `GEMINI_DETAIL_LEVEL`     | `minimal`               | Detail tier: `minimal` \| `standard` \| `detailed`  |
 
 Knob fallbacks: values that are non-numeric, zero-style (e.g. `00`), or oversized fall back to the
 default (`>9`-digit token budget, `>15`-digit diff, `>2`-digit timeout). An invalid
@@ -116,6 +117,7 @@ Staged secret/credential material is excluded from the diff sent to the API, mat
 at any depth (root and nested), case-insensitively. The generated deny-list is:
 
 <!-- BEGIN GENERATED DENY-LIST -->
+
 - Environment files: `*.env`, `*.env.*`, `*.envrc*`.
 - Credential and config files: `*.npmrc`, `*.pypirc`, `*.netrc`, `*.git-credentials`, `*credentials*.json`, `*secrets.*`, `*.pgpass`, `*.htpasswd`, `*.docker/config.json`, `*.kube/config`, `*.aws/credentials`, `*.m2/settings.xml`, `*.dockercfg`, `*_netrc`, `*.cargo/credentials*`, `*.gem/credentials`.
 - Private keys and certificates: `*id_rsa*`, `*id_dsa*`, `*id_ecdsa*`, `*id_ed25519*`, `*.ppk`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `*.pem`, `*.key`, `*.asc`, `*.gpg`.
@@ -126,6 +128,7 @@ at any depth (root and nested), case-insensitively. The generated deny-list is:
 - Yarnrc auth: `*.yarnrc*`.
 - Lockfiles: `*.lock`, `*package-lock.json`, `*npm-shrinkwrap.json`, `*pnpm-lock.yaml`, `*bun.lockb`.
 - Minified assets: `*.min.js`, `*.min.css`, `*.map`.
+
 <!-- END GENERATED DENY-LIST -->
 
 The exclude list deliberately errs on the safe side: a legitimate file whose name matches an
@@ -147,17 +150,24 @@ make check-installed-hook  # dogfooding: does the installed hook match checksums
 make help                  # all targets (install, uninstall, checksums, ...)
 ```
 
+After pushing a release tag, run `make check-release` (network): it fetches `checksums.txt`,
+`install.sh` and `prepare-commit-msg` from `TAG`, verifies the published hashes, and performs
+a throwaway `--dir` install in a scratch repo. [RELEASING.md](RELEASING.md) requires it; it is
+deliberately outside `make test`, which stays offline.
+
 From a checkout, `make install` runs the installer (global by default); pass
 `make install ARGS="--dir PATH"` for a narrower scope. The plain `curl … | bash` command
 above remains the way to install without a checkout.
 
-Deps: `bash`. The installer needs `curl`, `git`, `awk`, `sed`, `sort`, `find`, and
-`sha256sum` (or `shasum` on BSD/macOS) — checked up front, exit 1 if missing — plus
-`mktemp`, `mkdir`, `cp`, `chmod` and `mv` (unchecked; the install fails without them).
+Deps: `bash`. The installer and `make check-release` need `curl`, `git`, `awk`, `sed`,
+`sort`, `find`, and `sha256sum` (or `shasum` on BSD/macOS) — checked up front, exit 1 if
+missing — plus `mktemp`, `mkdir`, `cp`, `chmod` and `mv` (unchecked; the install fails
+without them).
 The hook guards `curl`/`jq`/`git`/`grep`/`sed`/`tr`/`dirname`/`tail`/`cat` (warn + exit 0);
 its other userland (`wc`/`head`/`mktemp`/`mv`/`chmod`/`rm`/`dd`/`od`) degrades silently.
 The diff-stat cap uses POSIX `dd`/`od`, so it works on BSD/macOS without coreutils.
 `make test` adds `make`, `awk` and `sort`. No build, no CI, no manifest beyond the Makefile.
+`make check-release` needs network access and also uses `grep`, `mktemp` and `cmp`.
 
 Release procedure (bumping the tag, checksums, and docs): [RELEASING.md](RELEASING.md). `TAG` in
 `install.sh` is the single source of truth for the version; read it through

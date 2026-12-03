@@ -1,6 +1,6 @@
 # quad — single source of truth for the install and verification commands.
 # Docs point here instead of repeating shell invocations; `make help` lists targets.
-# There is no build or CI: these are the local gates for contributors and releases.
+# There is no build or CI: these are the gates for contributors and releases (check-release needs network).
 
 SHELL := /bin/bash
 
@@ -14,10 +14,11 @@ VERSION_TEST := check-version.test.sh
 GENERATOR    := generate-excludes.sh
 KNOBS_GEN    := generate-knobs.sh
 REGISTRY     := secret-excludes.registry
+RAW_URL := https://raw.githubusercontent.com/organiqlabs/quad
 # shasum -a 256 is the macOS/BSD fallback; both emit "<hash>  <file>".
 SHA256       := $(shell if command -v sha256sum >/dev/null 2>&1; then printf sha256sum; else printf 'shasum -a 256'; fi)
 
-.PHONY: help check-syntax check-generated generate-excludes generate-knobs check-version check-version-test check-hook check-install check-checksums check-installed-hook test checksums install uninstall
+.PHONY: help check-syntax check-generated generate-excludes generate-knobs check-version check-version-test check-hook check-install check-checksums check-installed-hook check-release test checksums install uninstall
 
 help:  ## list targets
 	@printf 'quad targets (single source of truth for install/test):\n'
@@ -28,6 +29,7 @@ help:  ## list targets
 	@printf '  make install [ARGS]        run install.sh (global by default)\n'
 	@printf '  make uninstall [ARGS]      run install.sh --uninstall (e.g. ARGS="--dir PATH")\n'
 	@printf '  make check-installed-hook  verify the installed hook matches checksums.txt\n'
+	@printf '  make check-release         verify the published TAG (network; requires a pushed tag)\n'
 	@printf '  make help                  this text\n'
 
 check-syntax:  ## bash -n on all shell scripts
@@ -80,6 +82,55 @@ check-installed-hook:  ## installed hook matches the published checksum
 	  printf 'check-installed-hook: STALE installed hook (want %s, got %s)\n' "$$want" "$$got" >&2; \
 	  exit 1; \
 	fi
+
+
+# Network release gate. install.test.sh serves files from this worktree, so passing it
+# proves nothing about what was pushed. Fetch the release files from TAG, verify the
+# published checksums, and do a throwaway --dir install in a scratch repo so install.sh's
+# own checksum verification runs against the tag. Required after pushing a tag;
+# deliberately outside `make test`, which stays offline.
+check-release: ## verify published TAG artifacts (network; required before announcing)
+	@set -eu; \
+	tag="$$(bash $(INSTALLER) --print-tag)"; \
+	if ! printf '%s\n' "$$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$$'; then \
+	  printf 'check-release: unusable TAG %s; expected vX.Y.Z\n' "$$tag" >&2; exit 1; \
+	fi; \
+	if ! tmp="$$(mktemp -d)"; then printf 'check-release: mktemp -d failed\n' >&2; exit 1; fi; \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	base="$(RAW_URL)/$$tag"; \
+	for f in $(CHECKSUMS) $(INSTALLER) $(HOOK); do \
+	  if ! curl -fsSL --proto '=https' --tlsv1.2 -o "$$tmp/$$f" "$$base/$$f"; then \
+	    printf 'check-release: cannot fetch %s from %s\n' "$$f" "$$tag" >&2; exit 1; \
+	  fi; \
+	done; \
+	for f in $(HOOK) $(INSTALLER); do \
+	  if ! awk -v f="$$f" '$$2 == f { found = 1 } END { exit !found }' "$$tmp/$(CHECKSUMS)"; then \
+	    printf 'check-release: published %s has no entry for %s\n' "$(CHECKSUMS)" "$$f" >&2; exit 1; \
+	  fi; \
+	done; \
+	if ! ( cd "$$tmp" && $(SHA256) -c $(CHECKSUMS) >/dev/null ); then \
+	  printf 'check-release: published checksums do not match the files at %s\n' "$$tag" >&2; exit 1; \
+	fi; \
+	if pub_tag="$$(bash "$$tmp/$(INSTALLER)" --print-tag 2>/dev/null)"; then \
+	  if [ "$$pub_tag" != "$$tag" ]; then \
+	    printf 'check-release: published %s reports TAG %s, not %s\n' "$(INSTALLER)" "$$pub_tag" "$$tag" >&2; exit 1; \
+	  fi; \
+	else \
+	  printf 'check-release: note: published %s predates --print-tag; skipping tag-agreement check\n' "$(INSTALLER)"; \
+	fi; \
+	bash -n "$$tmp/$(INSTALLER)"; \
+	bash -n "$$tmp/$(HOOK)"; \
+	mkdir -p "$$tmp/home" "$$tmp/repo"; \
+	git -C "$$tmp/repo" init -q; \
+	if ! HOME="$$tmp/home" XDG_CONFIG_HOME="$$tmp/home/.config" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$$tmp/gitconfig" \
+	  bash "$$tmp/$(INSTALLER)" --dir "$$tmp/repo" >"$$tmp/install.log" 2>&1; then \
+	  cat "$$tmp/install.log" >&2; \
+	  printf 'check-release: throwaway --dir install of %s failed\n' "$$tag" >&2; exit 1; \
+	fi; \
+	if ! cmp -s "$$tmp/$(HOOK)" "$$tmp/repo/.git/hooks/$(HOOK)"; then \
+	  printf 'check-release: throwaway install did not place the published hook\n' >&2; exit 1; \
+	fi; \
+	printf 'check-release: %s verified (published checksums and throwaway --dir install)\n' "$$tag"
 
 # Generated blocks and checksums first: a stale block or checksum makes later
 # cases fail with confusing "refusing to install"/stale-string symptoms instead
