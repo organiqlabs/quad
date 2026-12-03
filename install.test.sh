@@ -15,6 +15,12 @@ n=0; fail=0
 ok()  { n=$((n+1)); printf 'ok   %s\n' "$1"; }
 bad() { n=$((n+1)); fail=1; printf 'FAIL %s\n' "$1"; }
 
+# Stable reader: fixtures derive the canonical model from the hook itself instead of
+# copying DEFAULT_MODEL, so a model bump cannot silently stop the sed below from
+# matching and leave the fixture identical to the published hook.
+hook_model="$(bash "$REPO/prepare-commit-msg" --print-knobs 2>/dev/null | awk -F '\t' '$1 == "DEFAULT_MODEL" { print substr($0, length($1) + 2); exit }')"
+[ -n "$hook_model" ] || { printf 'install.test: could not read DEFAULT_MODEL from the hook\n' >&2; exit 1; }
+
 # <case name> -> prints the case dir; creates home/, bin/ (with the curl stub), src/
 mk_env() {
   local d="$ROOT/$1"
@@ -144,7 +150,7 @@ else bad "unmanaged hook: refused without --force (refusal=$refusal_ok) / --forc
 # 9b. Older quad hook (checksum differs, quad signature intact): upgraded in place
 # with a backup, without demanding --force
 d="$(mk_env t9b)"; mkdir -p "$d/home/.config/git/hooks"
-sed 's/gemini-3\.5-flash-lite/gemini-2.0-flash-lite/' "$REPO/prepare-commit-msg" \
+sed "s/$(printf '%s' "$hook_model" | sed 's/[.]/\\./g')/$hook_model-old/" "$REPO/prepare-commit-msg" \
   > "$d/home/.config/git/hooks/prepare-commit-msg"; chmod +x "$d/home/.config/git/hooks/prepare-commit-msg"
 out="$(run "$d" 2>"$d/err")"; rc=$?
 if [ $rc -eq 0 ] && cmp -s "$REPO/prepare-commit-msg" "$d/home/.config/git/hooks/prepare-commit-msg" \

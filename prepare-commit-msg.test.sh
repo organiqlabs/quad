@@ -30,6 +30,31 @@ n=0; fail=0
 ok()  { n=$((n+1)); printf 'ok   %s\n' "$1"; }
 bad() { n=$((n+1)); fail=1; printf 'FAIL %s\n' "$1"; }
 
+# Stable reader: the hook prints its canonical constants as NAME<TAB>value, so tests
+# derive fixtures and prompt assertions from the hook instead of copying literals that
+# drift on the next value bump (Hyrums Law).
+KNOBS="$ROOT/knobs.tsv"
+knob() { # <NAME> -> canonical value
+  awk -F '\t' -v k="$1" '$1 == k { print substr($0, length($1) + 2); exit }' "$KNOBS"
+}
+knob_keys="DEFAULT_MODEL DEFAULT_MAX_INPUT_TOKENS DEFAULT_TIMEOUT CHARS_PER_TOKEN"
+knob_keys="$knob_keys PROMPT_OVERHEAD_CHARS MIN_DIFF_CHARS BODY_WRAP_WIDTH SUBJECT_WRAP_WIDTH"
+knob_keys="$knob_keys DETAIL_TEXT_MINIMAL DETAIL_TEXT_STANDARD DETAIL_TEXT_DETAILED"
+if bash "$HOOK" --print-knobs > "$KNOBS" 2> "$ROOT/knobs.err"; then
+  kr=0
+  for key in $knob_keys; do
+    count=$(awk -F '\t' -v k="$key" '$1 == k { c++ } END { print c+0 }' "$KNOBS")
+    [ "$count" = 1 ] && [ -n "$(knob "$key")" ] || kr=1
+  done
+  [ -s "$ROOT/knobs.err" ] && kr=1
+  if [ "$kr" = 0 ]; then ok "hook --print-knobs exposes canonical constants"; else bad "hook --print-knobs exposes canonical constants (kr=$kr)"; fi
+else
+  bad "hook --print-knobs reader fails"
+fi
+subject_width="$(knob SUBJECT_WRAP_WIDTH)"
+body_width="$(knob BODY_WRAP_WIDTH)"
+default_timeout="$(knob DEFAULT_TIMEOUT)"
+
 cat > "$STUB_BIN/curl" <<'EOF'
 #!/usr/bin/env bash
 [ -n "${ARGV_LOG:-}" ] && printf '%s\n' "$@" > "$ARGV_LOG"
@@ -431,8 +456,8 @@ body="$(jq -r '.contents[0].parts[0].text // empty' "$r/body.json" 2>/dev/null)"
 if [ "$rc" = 0 ] && [ -n "$body" ] \
   && printf '%s\n' "$body" | grep -qx '+change' \
   && printf '%s\n' "$body" | grep -qx 'Diff stat:' \
-  && printf '%s\n' "$body" | grep -q 'Subject~60 line' \
-  && printf '%s\n' "$body" | grep -q 'Body~82' \
+  && printf '%s\n' "$body" | grep -qF "Subject~$subject_width line" \
+  && printf '%s\n' "$body" | grep -qF "Body~$body_width" \
   && ! grep -qE 'command substitution|syntax error' "$ROOT/stderr"; then
   ok "request body carries prompt and staged diff"
 else
@@ -553,27 +578,41 @@ done
 # 17b. Input-token budget derives the diff cap: the note printed in the actual request
 # names the cap and the budget, so the formula, floor and clamp are all observable.
 r=$(make_repo capbudget)
-for i in $(seq 1 800); do
+default_tokens="$(knob DEFAULT_MAX_INPUT_TOKENS)"
+chars_per_token="$(knob CHARS_PER_TOKEN)"
+overhead_chars="$(knob PROMPT_OVERHEAD_CHARS)"
+min_diff_chars="$(knob MIN_DIFF_CHARS)"
+cap_for() { # <tokens> -> derived diff cap with floor
+  local t="$1" c
+  c=$(( t * chars_per_token - overhead_chars ))
+  [ "$c" -lt "$min_diff_chars" ] && c="$min_diff_chars"
+  printf '%s\n' "$c"
+}
+cap_default="$(cap_for "$default_tokens")"
+cap_lower="$(cap_for 3000)"
+cap_floor="$(cap_for 1000)"
+pad_lines=$(( cap_default / 50 + 50 ))
+for i in $(seq 1 "$pad_lines"); do
   printf 'cap padding line %04d with enough words to cross the default derived ceiling of eighteen thousand characters\n' "$i"
 done > "$r/cap.txt"
 git -C "$r" add cap.txt
 cap_ok=1
-# default: 8000 tokens * 3 - 6000 = 18000
+# default: budget * chars-per-token - overhead, floored
 m=$(fresh_msg "$r")
 rc=$(run_hook "$r" "$m" "" GEMINI_API_KEY=fake PATH="$STUB_BIN:/usr/bin:/bin" CAPTURE_FILE="$r/p1.json")
-if [ "$rc" != 0 ] || ! grep -qF 'Diff truncated to the first 18000 characters (input budget 8000 tokens)' "$r/p1.json"; then cap_ok=0; fi
-# lower budget: 3000 * 3 - 6000 = 3000
+if [ "$rc" != 0 ] || ! grep -qF "Diff truncated to the first $cap_default characters (input budget $default_tokens tokens)" "$r/p1.json"; then cap_ok=0; fi
+# lower budget: 3000 tokens derives a narrower cap
 m=$(fresh_msg "$r")
 rc=$(run_hook "$r" "$m" "" GEMINI_API_KEY=fake PATH="$STUB_BIN:/usr/bin:/bin" CAPTURE_FILE="$r/p2.json" GEMINI_MAX_INPUT_TOKENS=3000)
-if [ "$rc" != 0 ] || ! grep -qF 'Diff truncated to the first 3000 characters (input budget 3000 tokens)' "$r/p2.json"; then cap_ok=0; fi
-# floor: 1000 * 3 - 6000 is negative, so the 2000-char floor applies
+if [ "$rc" != 0 ] || ! grep -qF "Diff truncated to the first $cap_lower characters (input budget 3000 tokens)" "$r/p2.json"; then cap_ok=0; fi
+# floor: a 1000-token budget derives below zero, so MIN_DIFF_CHARS applies
 m=$(fresh_msg "$r")
 rc=$(run_hook "$r" "$m" "" GEMINI_API_KEY=fake PATH="$STUB_BIN:/usr/bin:/bin" CAPTURE_FILE="$r/p3.json" GEMINI_MAX_INPUT_TOKENS=1000)
-if [ "$rc" != 0 ] || ! grep -qF 'Diff truncated to the first 2000 characters (input budget 1000 tokens)' "$r/p3.json"; then cap_ok=0; fi
-# clamp: an explicit 99999 is narrowed to the 3000-char token-derived ceiling
+if [ "$rc" != 0 ] || ! grep -qF "Diff truncated to the first $cap_floor characters (input budget 1000 tokens)" "$r/p3.json"; then cap_ok=0; fi
+# clamp: an explicit 99999 is narrowed to the token-derived ceiling
 m=$(fresh_msg "$r")
 rc=$(run_hook "$r" "$m" "" GEMINI_API_KEY=fake PATH="$STUB_BIN:/usr/bin:/bin" CAPTURE_FILE="$r/p4.json" GEMINI_MAX_INPUT_TOKENS=3000 GEMINI_MAX_DIFF_CHARS=99999)
-if [ "$rc" != 0 ] || ! grep -qF 'Diff truncated to the first 3000 characters (input budget 3000 tokens)' "$r/p4.json"; then cap_ok=0; fi
+if [ "$rc" != 0 ] || ! grep -qF "Diff truncated to the first $cap_lower characters (input budget 3000 tokens)" "$r/p4.json"; then cap_ok=0; fi
 if [ "$cap_ok" = 1 ]; then ok "diff cap derived from input-token budget"
 else bad "diff cap derived from input-token budget (cap_ok=$cap_ok)"; fi
 # Every bad/zero/absurd token budget must still leave a working hook (no arithmetic abort).
@@ -632,7 +671,7 @@ else bad "retired subject/body knobs ignored (rc=$rc, subj='$subject', body_max=
 # 25. Zero-bypass regression: 00-style values fall back to the defaults (argv-verified)
 r=$(make_repo zeros1); m=$(fresh_msg "$r")
 rc=$(run_hook "$r" "$m" "" GEMINI_API_KEY=fake PATH="$STUB_BIN:/usr/bin:/bin" ARGV_LOG="$r/argv.txt" GEMINI_TIMEOUT=00 GEMINI_MAX_DIFF_CHARS=00)
-if [ "$rc" = 0 ] && grep -A1 -- '--max-time' "$r/argv.txt" | tail -1 | grep -qx '20' \
+if [ "$rc" = 0 ] && grep -A1 -- '--max-time' "$r/argv.txt" | tail -1 | grep -qx "$default_timeout" \
   && grep -A1 -- '--max-filesize' "$r/argv.txt" | tail -1 | grep -qx '10485760' \
   && head -1 "$m" | grep -q '^feat('; then
   ok "TIMEOUT=00 / MAX_DIFF_CHARS=00 fall back to defaults"; else bad "TIMEOUT=00 / MAX_DIFF_CHARS=00 fall back to defaults (rc=$rc)"; fi
@@ -696,6 +735,7 @@ fi
 
 # 29. GEMINI_MODEL default, override, and invalid-id fallback (argv-verified)
 d="$ROOT/model-check"; rm -rf "$d"; mkdir -p "$d"
+default_model="$(knob DEFAULT_MODEL)"
 r=$(make_repo model-default); m=$(fresh_msg "$r")
 rc_d=$(run_hook "$r" "$m" "" GEMINI_API_KEY=fake PATH="$STUB_BIN:/usr/bin:/bin" ARGV_LOG="$d/argv-default.txt")
 cp "$ROOT/stderr" "$d/err-default.txt"
@@ -706,9 +746,9 @@ r=$(make_repo model-bad); m=$(fresh_msg "$r")
 rc_b=$(run_hook "$r" "$m" "" GEMINI_API_KEY=fake PATH="$STUB_BIN:/usr/bin:/bin" ARGV_LOG="$d/argv-bad.txt" GEMINI_MODEL='bad model id')
 cp "$ROOT/stderr" "$d/err-bad.txt"
 mc=0
-grep -qF 'models/gemini-3.5-flash-lite:generateContent' "$d/argv-default.txt" || mc=1
+grep -qF "models/$default_model:generateContent" "$d/argv-default.txt" || mc=1
 grep -qF 'models/my-test-model-1:generateContent'     "$d/argv-override.txt" || mc=1
-grep -qF 'models/gemini-3.5-flash-lite:generateContent' "$d/argv-bad.txt"    || mc=1
+grep -qF "models/$default_model:generateContent" "$d/argv-bad.txt"    || mc=1
 grep -q 'not a valid model id' "$d/err-bad.txt"                                || mc=1
 ! grep -q 'quad:' "$d/err-default.txt"                                    || mc=1
 ! grep -q 'quad:' "$d/err-override.txt"                                   || mc=1
@@ -731,6 +771,9 @@ else bad "C0 control chars stripped; tabs expanded to spaces (rc=$rc)"; fi
 # "Required detail level (tier):" line, so pin that directly in the captured prompts;
 # stderr carries the bogus-value fallback. Every tier leaves the response untouched.
 d="$ROOT/detail-check"; rm -rf "$d"; mkdir -p "$d"
+minimal_text="$(knob DETAIL_TEXT_MINIMAL)"
+standard_text="$(knob DETAIL_TEXT_STANDARD)"
+detailed_text="$(knob DETAIL_TEXT_DETAILED)"
 r=$(make_repo detail-default); m=$(fresh_msg "$r")
 rc_d=$(run_hook "$r" "$m" "" GEMINI_API_KEY=fake PATH="$STUB_BIN:/usr/bin:/bin" CAPTURE_FILE="$d/default.json")
 cp "$ROOT/stderr" "$d/err-default.txt"
@@ -761,10 +804,10 @@ grep -q 'not one of minimal' "$d/err-bogus.txt"                                 
 grep -q 'quad: GEMINI_DETAIL_LEVEL' "$d/err-bogus.txt"                         || dc=1
 # The normalized tier is spliced into the rendered request. Pin it so nobody removes
 # that live prompt line as if it were dead text.
-grep -qF 'Required detail level (minimal):' "$d/default.json"                    || dc=1
-grep -qF 'Required detail level (standard):' "$d/standard.json"                  || dc=1
-grep -qF 'Required detail level (detailed):' "$d/detailed.json"                  || dc=1
-grep -qF 'Required detail level (minimal):' "$d/bogus.json"                      || dc=1
+grep -qF "Required detail level (minimal): $minimal_text" "$d/default.json"                    || dc=1
+grep -qF "Required detail level (standard): $standard_text" "$d/standard.json"                  || dc=1
+grep -qF "Required detail level (detailed): $detailed_text" "$d/detailed.json"                  || dc=1
+grep -qF "Required detail level (minimal): $minimal_text" "$d/bogus.json"                      || dc=1
 if [ "$dc" = 0 ]; then ok "GEMINI_DETAIL_LEVEL normalizes the tier without blocking the draft"; else bad "GEMINI_DETAIL_LEVEL tier selection (dc=$dc)"; fi
 
 # 31b. T025: the prompt header must not impose an unconditional "single paragraph"
@@ -782,9 +825,9 @@ pc=${pc:-0}
 for tier in minimal standard detailed; do
   grep -q 'follow the required detail level below for structure' "$d/$tier.txt" || pc=1
 done
-grep -q 'single paragraph of technical reasoning' "$d/minimal.txt" || pc=1
-grep -q 'Multi-paragraph technical justification' "$d/standard.txt" || pc=1
-grep -q 'Exhaustive docs' "$d/detailed.txt" || pc=1
+grep -qF "$minimal_text" "$d/minimal.txt" || pc=1
+grep -qF "$standard_text" "$d/standard.txt" || pc=1
+grep -qF "$detailed_text" "$d/detailed.txt" || pc=1
 ! grep -q 'single paragraph' "$d/standard.txt" || pc=1
 ! grep -q 'single paragraph' "$d/detailed.txt" || pc=1
 if [ "$pc" = 0 ]; then ok "prompt header paragraph constraint harmonized across detail tiers"; else bad "prompt header paragraph harmonization (pc=$pc)"; fi
@@ -935,7 +978,7 @@ r=$(make_repo unsetdefaults); m=$(fresh_msg "$r")
 for i in $(seq 1 1000); do printf 'padding line number %s with extra words to fill space here\n' "$i"; done >> "$r/file.txt"
 git -C "$r" add file.txt
 rc=$(run_hook "$r" "$m" "" GEMINI_API_KEY=fake PATH="$STUB_BIN:/usr/bin:/bin" ARGV_LOG="$r/argv.txt" CAPTURE_FILE="$r/prompt.json")
-if [ "$rc" = 0 ] && grep -A1 -- '--max-time' "$r/argv.txt" | tail -1 | grep -qx '20'; then
+if [ "$rc" = 0 ] && grep -A1 -- '--max-time' "$r/argv.txt" | tail -1 | grep -qx "$default_timeout"; then
   ok "unset knobs: --max-time 20"
 else bad "unset knobs default (rc=$rc)"; fi
 
