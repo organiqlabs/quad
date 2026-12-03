@@ -10,6 +10,11 @@ and must be run by hand. Skipping a step ships an installer that refuses its own
 because the documented install path is `curl … | bash` — there is no sibling file to read.
 The `usage()` examples interpolate `${TAG}`, so they follow a bump automatically.
 
+Read it through the installer's stable reader — `bash install.sh --print-tag` — rather than
+parsing the assignment. `check-version.sh` and `check-version.test.sh` use that reader, so a
+quoting or formatting change cannot silently break the gate; a reader that does not return a
+`vX.Y.Z` tag fails the check.
+
 The other release-bearing file is `README.md`, whose two GitHub URLs must be kept in sync
 manually. `make check-version` scans exactly `install.sh` and `README.md` (the allowlist in
 `check-version.sh`); it fails if either disagrees with `TAG`. Unrelated tracked docs may
@@ -33,6 +38,9 @@ Do not release from a dirty tree or from a branch other than `main`.
    ```sh
    # install.sh: TAG="vX.Y.Z"
    ```
+
+Confirm the reader agrees before moving on: `bash install.sh --print-tag` must print
+`vX.Y.Z`.
 
 2. **Update the remaining literal references.** In `README.md`, change both the quick
    install URL and the manual-download URL to `vX.Y.Z`. Then confirm nothing drifted:

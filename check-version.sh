@@ -5,9 +5,12 @@
 set -u
 cd "$(dirname "$0")" || exit 1
 
-tag="$(sed -n 's/^TAG="\(v[0-9][0-9.]*\)"$/\1/p' install.sh | head -1)"
-if [ -z "$tag" ]; then
-  printf 'check-version: could not read TAG="v..." from install.sh\n' >&2
+# TAG is embedded in install.sh because `curl | bash` cannot read a sibling file.
+# Read it through the installer's stable --print-tag interface: parsing the
+# assignment here would make a quoting or formatting change silently break the gate.
+if ! tag="$(bash install.sh --print-tag 2>/dev/null)" \
+|| ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  printf 'check-version: install.sh --print-tag did not return a vX.Y.Z tag%s\n' "${tag:+ (got: $tag)}" >&2
   exit 1
 fi
 

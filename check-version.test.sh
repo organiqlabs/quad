@@ -4,6 +4,8 @@
 # "all tests passed (N tests)" and exits 0, or "FAILURES (N tests)" and exits 1.
 # Fixture versions are assembled at runtime by ver(): keeping literal release
 # numbers out of tracked test code avoids a bump every time TAG changes.
+# The current tag is read through the scratch installer's stable --print-tag
+# reader; never parse its TAG assignment from test code.
 set -u
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -42,6 +44,16 @@ ver() {  # <major> <minor> <patch> -> vM.m.p without a literal version in this f
   printf 'v%s.%s.%s' "$1" "$2" "$3"
 }
 
+read_tag() { # -> the tag from the scratch installer's stable reader
+  bash "$CASE/install.sh" --print-tag
+}
+
+other_tag() { # <vX.Y.Z> -> a different valid tag (major bump)
+  local major
+  major="${1#v}"; major="${major%%.*}"
+  printf 'v%s.0.0' "$((major + 1))"
+}
+
 WORK="$(mktemp -d)" || { printf 'check-version.test: mktemp failed\n' >&2; exit 1; }
 
 # 0. The suite must not carry a literal version token of its own: pinning a release
@@ -53,10 +65,9 @@ fi
 
 # 1. Matching tree passes and says so.
 TOTAL=$((TOTAL + 1))
-V_MATCH="$(ver 9 9 9)"
 newcase matching
+V_MATCH="$(read_tag)"
 printf 'See %s docs.\n' "$V_MATCH" > "$CASE/README.md"
-sed "s/^TAG=\"v[0-9.]*\"\$/TAG=\"$V_MATCH\"/" "$CASE/install.sh" > "$CASE/.tag" && mv "$CASE/.tag" "$CASE/install.sh"
 gitcase || fail "1: git setup"
 run
 [ "$RC" -eq 0 ] || fail "1: expected rc 0, got $RC ($ERR)"
@@ -64,8 +75,8 @@ case "$OUTPUT" in *"match TAG=$V_MATCH"*) : ;; *) fail "1: missing success line:
 
 # 2. A second reference fails with the mismatching version named.
 TOTAL=$((TOTAL + 1))
-V_BAD="$(ver 1 2 3)"
 newcase mismatch
+V_BAD="$(other_tag "$(read_tag)")"
 printf 'See %s docs.\n' "$V_BAD" > "$CASE/README.md"
 gitcase || fail "2: git setup"
 run
@@ -103,16 +114,25 @@ run
 # 6. An unrelated tracked doc may quote a historical version without blocking a bump:
 # only the release-bearing allowlist is scanned (T039).
 TOTAL=$((TOTAL + 1))
-V_BUMP="$(ver 4 4 4)"
-V_OLD="$(ver 2 0 0)"
 newcase unrelated
-printf 'See %s docs.\n' "$V_BUMP" > "$CASE/README.md"
+V_NOW="$(read_tag)"
+V_OLD="$(ver 2 0 0)"
+printf 'See %s docs.\n' "$V_NOW" > "$CASE/README.md"
 printf '## History\n\n- %s: first release\n' "$V_OLD" > "$CASE/CHANGELOG.md"
-sed "s/^TAG=\"v[0-9.]*\"\$/TAG=\"$V_BUMP\"/" "$CASE/install.sh" > "$CASE/.tag" && mv "$CASE/.tag" "$CASE/install.sh"
 gitcase || fail "6: git setup"
 run
 [ "$RC" -eq 0 ] || fail "6: unrelated CHANGELOG blocked the release: rc=$RC ($ERR)"
-case "$OUTPUT" in *"match TAG=$V_BUMP"*) : ;; *) fail "6: missing success line: $OUTPUT" ;; esac
+case "$OUTPUT" in *"match TAG=$V_NOW"*) : ;; *) fail "6: missing success line: $OUTPUT" ;; esac
+
+# 7. The reader is the contract: a broken --print-tag fails the checker instead of
+# scanning with an empty tag.
+TOTAL=$((TOTAL + 1))
+newcase broken-reader
+printf '#!/usr/bin/env bash\nprintf "not-a-tag\n"\n' > "$CASE/install.sh"
+gitcase || fail "7: git setup"
+run
+[ "$RC" -eq 1 ] || fail "7: expected rc 1 for a broken reader, got $RC ($OUTPUT)"
+case "$ERR" in *'--print-tag'*) : ;; *) fail "7: stderr did not name the reader: $ERR" ;; esac
 
 if [ "$FAILED" -ne 0 ]; then
   printf 'FAILURES (%s tests)\n' "$TOTAL"

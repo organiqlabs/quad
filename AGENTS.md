@@ -15,6 +15,8 @@ toolchain commands. This repo is published as `organiqlabs/quad` — `install.sh
 downloads the release tag defined by `TAG` in `install.sh`, not the worktree. See
 `RELEASING.md` for the release procedure; `TAG` is the single source of truth and
 `make check-version` verifies the release-bearing files (`install.sh`, `README.md`) match it.
+Read the tag through `bash install.sh --print-tag`; `check-version.sh` and its suite consume
+that stable reader instead of parsing the assignment.
 Unrelated docs may quote historical versions without blocking a bump.
 
 ## Identity
@@ -129,6 +131,8 @@ Unrelated docs may quote historical versions without blocking a bump.
   and its own suite, the hook and installer suites, and a checksum recompute/diff.
   `check-version.test.sh` builds scratch git repos (no network) and asserts the checker
   fails rather than passing vacuously when it cannot scan (`git grep` outside a work tree).
+  A broken `--print-tag` reader also fails the checker (case 7) instead of
+  scanning with an empty tag.
   The hook suite prints `all tests passed (N tests)`
   and exits 0 (or `FAILURES (N tests)` and exits 1). Deps: git/jq + POSIX tools (seq, awk,
   sed, wc, tr, sort, ln, chmod, mktemp, cmp, sha1sum (or `shasum -a 1`), mkfifo, id, env, cp,

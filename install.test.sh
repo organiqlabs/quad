@@ -354,6 +354,16 @@ if [ $rc -eq 1 ] && grep -q "'sed' not found; install it and retry" "$d/err"; th
   ok "missing sed: caught by prerequisite check"
 else bad "missing sed: caught by prerequisite check (rc=$rc, err=$(cat "$d/err"))"; fi
 
+# 21. The tag is exposed through a stable reader: --print-tag prints exactly the
+# embedded tag and exits 0 before any dependency or config work.
+d="$(mk_env t21)"
+out="$(run "$d" --print-tag 2>"$d/err")"; rc=$?
+if [ $rc -eq 0 ] && [ "$(printf '%s\n' "$out" | wc -l)" -eq 1 ] \
+  && printf '%s' "$out" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+  && [ ! -s "$d/err" ] && [ ! -e "$d/home/.config/git/config" ]; then
+  ok "--print-tag: prints the tag and exits 0 without setup"
+else bad "--print-tag: prints the tag and exits 0 without setup (rc=$rc, out=$out, err=$(cat "$d/err"))"; fi
+
 printf '%s\n' "---"
 [ "$fail" = 0 ] && echo "all tests passed ($n tests)" || echo "FAILURES ($n tests)"
 exit "$fail"

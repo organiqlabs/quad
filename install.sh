@@ -8,8 +8,9 @@ set -u
 
 ORG_REPO="organiqlabs/quad"
 # Single source of truth for the release version. The installer runs via `curl | bash`,
-# so the tag must be embedded here (it cannot read a sibling VERSION file). Bump this and
-# run `bash check-version.sh`; see RELEASING.md for the full release procedure.
+# so the tag must be embedded here (it cannot read a sibling VERSION file). Read it
+# through the stable --print-tag interface (`check-version.sh` does), not by parsing
+# this assignment. Bump this and run `bash check-version.sh`; see RELEASING.md.
 TAG="v1.0.2"
 RAW="https://raw.githubusercontent.com/${ORG_REPO}/${TAG}"
 HOOK_NAME="prepare-commit-msg"
@@ -44,6 +45,7 @@ usage: install.sh [options]
   --all ROOT       discover repos under ROOT and install into each
   --uninstall      remove quad (only if the installed hook matches the published checksum)
   --force          overwrite an unmanaged hook, or uninstall without the checksum match
+  --print-tag      print the release tag and exit
   --help           this text
 
 WARNING: a global core.hooksPath makes Git ignore every repo's .git/hooks directory, so
@@ -76,6 +78,7 @@ while [ $# -gt 0 ]; do
     --global)    GLOBAL=1 ;;
     --uninstall) UNINSTALL=1 ;;
     --force)     FORCE=1 ;;
+    --print-tag) printf '%s\n' "$TAG"; exit 0 ;;
     --help|-h)   usage; exit 0 ;;
     *)           err "unknown flag '$1' (see --help)"; exit 2 ;;
   esac

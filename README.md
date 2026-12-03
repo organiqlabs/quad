@@ -21,8 +21,11 @@ so it runs in every repository. If `core.hooksPath` isn't set yet, the installer
 any pre-existing repo-local hooks stop running.** Use `--dir PATH` or `--all ROOT` to avoid
 that. Other modes: `--dir PATH` (one repo at PATH; repeatable), `--all ~/src` (every repo under a root),
 `--global` (explicit form of the default), `--uninstall` (removes only if it matches the
-published checksum; add `--force` to override). The installer verifies the downloaded hook
-against `checksums.txt` from the same tag and refuses to install unverified code.
+published checksum; add `--force` to override), `--print-tag` (prints the release tag and
+exits). The installer verifies the downloaded hook against `checksums.txt` from the same tag
+and refuses to install unverified code. `--print-tag` is the stable reader for the tag: it
+prints `TAG` and exits 0 before any dependency checks or config writes, so tooling never has
+to parse the assignment out of this script. `check-version.sh` and its suite consume it.
 Note: when `core.hooksPath` is set anywhere (global or repo-local), `--dir`/`--all` install
 into the hooks directory git resolves for those repos — possibly a shared global directory —
 not `.git/hooks`.
@@ -156,7 +159,9 @@ its other userland (`wc`/`head`/`mktemp`/`mv`/`chmod`/`rm`/`dd`/`od`) degrades s
 The diff-stat cap uses POSIX `dd`/`od`, so it works on BSD/macOS without coreutils.
 `make test` adds `make`, `awk` and `sort`. No build, no CI, no manifest beyond the Makefile.
 
-Release procedure (bumping the tag, checksums, and docs): [RELEASING.md](RELEASING.md). `TAG` in `install.sh` is the single source of truth for the version.
+Release procedure (bumping the tag, checksums, and docs): [RELEASING.md](RELEASING.md). `TAG` in
+`install.sh` is the single source of truth for the version; read it through
+`bash install.sh --print-tag` rather than parsing the assignment.
 Repo conventions for agents: [AGENTS.md](AGENTS.md).
 
 ## License
