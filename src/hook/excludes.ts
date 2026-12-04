@@ -1,0 +1,58 @@
+/**
+ * Secret-exclude pathspecs baked into the hook at development time. The hook stays a
+ * single self-contained file, so there is no runtime dependency on the registry.
+ * Generated from secret-excludes.registry by `make generate-excludes`; never hand-edit.
+ */
+
+// BEGIN GENERATED EXCLUDES
+export const EXCLUDES: readonly string[] = [
+  ":(exclude,icase)*.env",
+  ":(exclude,icase)*.env.*",
+  ":(exclude,icase)*.envrc*",
+  ":(exclude,icase)*.npmrc",
+  ":(exclude,icase)*.pypirc",
+  ":(exclude,icase)*.netrc",
+  ":(exclude,icase)*.git-credentials",
+  ":(exclude,icase)*credentials*.json",
+  ":(exclude,icase)*secrets.*",
+  ":(exclude,icase)*id_rsa*",
+  ":(exclude,icase)*id_dsa*",
+  ":(exclude,icase)*id_ecdsa*",
+  ":(exclude,icase)*id_ed25519*",
+  ":(exclude,icase)*.pgpass",
+  ":(exclude,icase)*.htpasswd",
+  ":(exclude,icase)*.docker/config.json",
+  ":(exclude,icase)*.kube/config",
+  ":(exclude,icase)*.aws/credentials",
+  ":(exclude,icase)*.m2/settings.xml",
+  ":(exclude,icase)*.ppk",
+  ":(exclude,icase)*.p12",
+  ":(exclude,icase)*.pfx",
+  ":(exclude,icase)*.jks",
+  ":(exclude,icase)*.keystore",
+  ":(exclude,icase)*.pem",
+  ":(exclude,icase)*.key",
+  ":(exclude,icase)*.tfstate*",
+  ":(exclude,icase)*.vault-token",
+  ":(exclude,icase)*.vault_pass",
+  ":(exclude,icase)*vault-password*",
+  ":(exclude,icase)*vault_password*",
+  ":(exclude,icase)*.keytab",
+  ":(exclude,icase)*.p8",
+  ":(exclude,icase)*.dockercfg",
+  ":(exclude,icase)*.yarnrc*",
+  ":(exclude,icase)*_netrc",
+  ":(exclude,icase)*.asc",
+  ":(exclude,icase)*.gpg",
+  ":(exclude,icase)*.cargo/credentials*",
+  ":(exclude,icase)*.gem/credentials",
+  ":(exclude,icase)*.lock",
+  ":(exclude,icase)*package-lock.json",
+  ":(exclude,icase)*npm-shrinkwrap.json",
+  ":(exclude,icase)*pnpm-lock.yaml",
+  ":(exclude,icase)*bun.lockb",
+  ":(exclude,icase)*.min.js",
+  ":(exclude,icase)*.min.css",
+  ":(exclude,icase)*.map",
+] as const;
+// END GENERATED EXCLUDES

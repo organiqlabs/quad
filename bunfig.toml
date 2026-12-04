@@ -1,0 +1,7 @@
+# Bun-specific settings. Unknown keys are silently ignored by Bun, so this file keeps
+# only keys whose effect is observable in `bun test` or `bun fmt --check`.
+[test]
+preload = []
+
+[fmt]
+printWidth = 100

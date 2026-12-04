@@ -1,0 +1,126 @@
+import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT, scratchRepo } from "./helpers/repo";
+
+function sha(path: string): string {
+  return createHash("sha256").update(readFileSync(path)).digest("hex");
+}
+
+function servePublished() {
+  const hook = readFileSync(join(ROOT, "prepare-commit-msg"));
+  const sums = `${sha(join(ROOT, "prepare-commit-msg"))}  prepare-commit-msg\n`;
+  return Bun.serve({
+    port: 0,
+    fetch(req) {
+      if (req.url.endsWith("checksums.txt")) return new Response(sums);
+      if (req.url.endsWith("prepare-commit-msg")) return new Response(hook);
+      return new Response("not found", { status: 404 });
+    },
+  });
+}
+
+async function runInstaller(
+  s: ReturnType<typeof scratchRepo>,
+  url: string,
+  args: string[],
+): Promise<{ code: number; out: string; err: string }> {
+  const proc = Bun.spawn(["bash", join(ROOT, "install.sh"), ...args], {
+    cwd: s.dir,
+    env: { ...s.env, QUAD_RAW_URL: url } as Record<string, string>,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [out, err, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { code, out, err };
+}
+
+describe("installer", () => {
+  test("--print-tag works without Bun and before config writes", () => {
+    const r = spawnSync("bash", [join(ROOT, "install.sh"), "--print-tag"], {
+      cwd: ROOT,
+      env: { PATH: "/usr/bin:/bin" } as Record<string, string>,
+      encoding: "utf8",
+    });
+    expect(r.status).toBe(0);
+    expect((r.stdout ?? "").trim()).toMatch(/^v\d+\.\d+\.\d+$/);
+  });
+
+  test("--dir installs the published hook byte-for-byte", async () => {
+    const server = servePublished();
+    const s = scratchRepo("install-dir");
+    try {
+      const url = `http://localhost:${server.port}`;
+      const r = await runInstaller(s, url, ["--dir", s.dir]);
+      expect(r.code).toBe(0);
+      const dest = join(s.dir, ".git/hooks/prepare-commit-msg");
+      expect(existsSync(dest)).toBe(true);
+      expect(readFileSync(dest, "utf8")).toBe(
+        readFileSync(join(ROOT, "prepare-commit-msg"), "utf8"),
+      );
+    } finally {
+      server.stop();
+      s.cleanup();
+    }
+  });
+
+  test("refuses a foreign hook without --force", async () => {
+    const server = servePublished();
+    const s = scratchRepo("install-foreign");
+    try {
+      const dest = join(s.dir, ".git/hooks/prepare-commit-msg");
+      mkdirSync(join(s.dir, ".git/hooks"), { recursive: true });
+      writeFileSync(dest, "#!/bin/sh\necho foreign\n");
+      const url = `http://localhost:${server.port}`;
+      const r = await runInstaller(s, url, ["--dir", s.dir]);
+      expect(r.code).toBe(1);
+      expect(r.err).toContain("refusing to overwrite");
+      expect(readFileSync(dest, "utf8")).toContain("foreign");
+    } finally {
+      server.stop();
+      s.cleanup();
+    }
+  });
+
+  test("--uninstall moves the hook aside", async () => {
+    const server = servePublished();
+    const s = scratchRepo("install-uninstall");
+    try {
+      const url = `http://localhost:${server.port}`;
+      expect((await runInstaller(s, url, ["--dir", s.dir])).code).toBe(0);
+      const r = await runInstaller(s, url, ["--dir", s.dir, "--uninstall"]);
+      expect(r.code).toBe(0);
+      expect(r.out).toContain("uninstalled");
+    } finally {
+      server.stop();
+      s.cleanup();
+    }
+  });
+  test("--all installs into every repository under a root", async () => {
+    const server = servePublished();
+    const s = scratchRepo("install-all");
+    const root = s.dir;
+    const second = join(root, "nested", "second");
+    mkdirSync(second, { recursive: true });
+    spawnSync("git", ["-C", second, "init", "-q"], { env: s.env as Record<string, string> });
+    try {
+      const url = `http://localhost:${server.port}`;
+      const r = await runInstaller(s, url, ["--all", root]);
+      expect(r.code).toBe(0);
+      expect(r.out).toContain("quad installed");
+      for (const repo of [s.dir, second]) {
+        const dest = join(repo, ".git/hooks/prepare-commit-msg");
+        expect(existsSync(dest)).toBe(true);
+      }
+    } finally {
+      server.stop();
+      s.cleanup();
+    }
+  });
+});

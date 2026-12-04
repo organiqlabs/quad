@@ -13,6 +13,11 @@ back to the normal empty message. (Sole exception: Ctrl-C/kill aborts the commit
 curl -fsSL https://raw.githubusercontent.com/organiqlabs/quad/v1.0.2/install.sh | bash
 ```
 
+**Prerequisite: Bun 1.4+** must be on your `PATH` when you commit. The published hook is a
+single file with a POSIX sh preamble that hands off to Bun; without Bun it prints one
+warning and exits 0, so your commit still proceeds — you just do not get an AI draft.
+Install Bun from <https://bun.com> before installing quad if you want drafting.
+
 That installs the `prepare-commit-msg` hook into your **global git hooks directory** —
 `~/.config/git/hooks` by default, or the directory your global `core.hooksPath` points at —
 so it runs in every repository. If `core.hooksPath` isn't set yet, the installer creates
@@ -25,7 +30,7 @@ published checksum; add `--force` to override), `--print-tag` (prints the releas
 exits). The installer verifies the downloaded hook against `checksums.txt` from the same tag
 and refuses to install unverified code. `--print-tag` is the stable reader for the tag: it
 prints `TAG` and exits 0 before any dependency checks or config writes, so tooling never has
-to parse the assignment out of this script. `check-version.sh` and its suite consume it.
+to parse the assignment out of this script. `tools/check-version.ts` and `tests/version.test.ts` consume it.
 Note: when `core.hooksPath` is set anywhere (global or repo-local), `--dir`/`--all` install
 into the hooks directory git resolves for those repos — possibly a shared global directory —
 not `.git/hooks`.
@@ -85,14 +90,14 @@ The draft is post-processed once: trailing dangling connector words (e.g. a resp
 "and the") are dropped, and the body is re-wrapped to 82 columns while the subject line is left
 as the model wrote it.
 
-| Variable                  | Default                 | Meaning                                             |
-| ------------------------- | ----------------------- | --------------------------------------------------- |
-| `GEMINI_API_KEY`          | —                       | Required. Sent to curl via stdin config, never argv |
-| `GEMINI_MODEL`            | `gemini-3.5-flash-lite` | Model ID                                            |
-| `GEMINI_MAX_INPUT_TOKENS` | `8000`                  | Input token budget; derives the diff cap            |
-| `GEMINI_MAX_DIFF_CHARS`   | (derived: `18000`)      | Manual cap override; may only narrow the budget     |
-| `GEMINI_TIMEOUT`          | `20`                    | Seconds before curl gives up                        |
-| `GEMINI_DETAIL_LEVEL`     | `minimal`               | Detail tier: `minimal` \| `standard` \| `detailed`  |
+| Variable                  | Default                 | Meaning                                            |
+| ------------------------- | ----------------------- | -------------------------------------------------- |
+| `GEMINI_API_KEY`          | —                       | Required. Sent in the request header, never argv   |
+| `GEMINI_MODEL`            | `gemini-3.5-flash-lite` | Model ID                                           |
+| `GEMINI_MAX_INPUT_TOKENS` | `8000`                  | Input token budget; derives the diff cap           |
+| `GEMINI_MAX_DIFF_CHARS`   | (derived: `18000`)      | Manual cap override; may only narrow the budget    |
+| `GEMINI_TIMEOUT`          | `20`                    | Seconds before the request gives up                |
+| `GEMINI_DETAIL_LEVEL`     | `minimal`               | Detail tier: `minimal` \| `standard` \| `detailed` |
 
 Knob fallbacks: values that are non-numeric, zero-style (e.g. `00`), or oversized fall back to the
 default (`>9`-digit token budget, `>15`-digit diff, `>2`-digit timeout). An invalid
@@ -110,7 +115,8 @@ lower it; on a paid tier, raise it.**
 Setting `GEMINI_MAX_DIFF_CHARS` explicitly overrides the derived value but can only narrow it — a
 larger value is clamped down, because the token budget is the hard ceiling. If the cap falls
 mid-line, the raw slice is used and the truncation note says so; the note also names the token
-budget that caused the cut. API responses over 10 MiB are refused by curl.
+budget that caused the cut. API responses over 10 MiB are refused by the transport.
+
 <!-- END GENERATED KNOBS -->
 
 Staged secret/credential material is excluded from the diff sent to the API, matched
@@ -159,15 +165,17 @@ From a checkout, `make install` runs the installer (global by default); pass
 `make install ARGS="--dir PATH"` for a narrower scope. The plain `curl … | bash` command
 above remains the way to install without a checkout.
 
-Deps: `bash`. The installer and `make check-release` need `curl`, `git`, `awk`, `sed`,
-`sort`, `find`, and `sha256sum` (or `shasum` on BSD/macOS) — checked up front, exit 1 if
-missing — plus `mktemp`, `mkdir`, `cp`, `chmod` and `mv` (unchecked; the install fails
-without them).
-The hook guards `curl`/`jq`/`git`/`grep`/`sed`/`tr`/`dirname`/`tail`/`cat` (warn + exit 0);
-its other userland (`wc`/`head`/`mktemp`/`mv`/`chmod`/`rm`/`dd`/`od`) degrades silently.
-The diff-stat cap uses POSIX `dd`/`od`, so it works on BSD/macOS without coreutils.
-`make test` adds `make`, `awk` and `sort`. No build, no CI, no manifest beyond the Makefile.
-`make check-release` needs network access and also uses `grep`, `mktemp` and `cmp`.
+Deps: `bash` (install/bootstrap) and **Bun 1.4+** (hook and installer runtime). The hook
+is a single self-contained file: a POSIX sh preamble hands off to Bun, which runs the
+bundled TypeScript. With no Bun on `PATH` it prints one warning and exits 0 rather than
+blocking the commit. The API key goes in the request header, never in process arguments.
+
+The installer bootstrap needs `curl`, `git`, `awk`, and `sha256sum` (or `shasum` on
+BSD/macOS) for the piped install; a checkout uses the local TypeScript sources and only
+needs `git`. `make test` runs `bun check`, `bun fmt --check`, the generators in check mode,
+the version checker and its suite, a checksum diff, and the `bun test` suites. No CI and
+no runtime npm dependencies (`@types/bun` is a dev-only type package). `make check-release`
+needs network access and also uses `grep`, `mktemp` and `cmp`.
 
 Release procedure (bumping the tag, checksums, and docs): [RELEASING.md](RELEASING.md). `TAG` in
 `install.sh` is the single source of truth for the version; read it through

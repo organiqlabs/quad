@@ -1,0 +1,400 @@
+#!/usr/bin/env bash
+# quad-hook-signature: managed
+# .git/hooks/prepare-commit-msg
+# Install as .git/hooks/prepare-commit-msg.
+# Drafts a commit message from the staged diff using one Gemini request.
+# Never blocks a commit: any failure just falls back to the normal empty message.
+set -u
+
+COMMIT_MSG_FILE="${1:-}"
+COMMIT_SOURCE="${2:-}"
+
+# Force a UTF-8 locale so ${#var} / ${var:0:N} count characters, not bytes.
+# Without this, a byte-counting inherited locale (e.g. C) mis-counts and
+# mis-cuts multibyte (UTF-8) subjects/bodies. Fall back to the inherited
+# locale when no UTF-8 locale is available (best effort).
+for _loc in C.UTF-8 C.utf8 en_US.UTF-8 en_US.utf8; do
+  if [ "$(printf '\303\251' | LC_ALL="$_loc" wc -m 2>/dev/null | tr -d ' ')" = "1" ]; then
+    LC_ALL="$_loc"; export LC_ALL; break
+  fi
+done
+
+# Canonical defaults. Env expansion and fallback validation both reference these so a
+# default cannot drift between the two paths. `--print-knobs` below exposes them as the
+# stable reader the suite uses: the tests assert the observable rendering (model in curl's
+# argv, the token budget in the truncation note, tier text in the prompt) without copying
+# literals, so a value bump never requires editing a fixture.
+DEFAULT_MODEL='gemini-3.5-flash-lite'
+DEFAULT_MAX_INPUT_TOKENS=8000
+DEFAULT_TIMEOUT=20
+DETAIL_TEXT_MINIMAL='Minimal:  Subject line + single paragraph of technical reasoning.'
+DETAIL_TEXT_STANDARD='Standard: Multi-paragraph technical justification: problem and solution.'
+DETAIL_TEXT_DETAILED='Detailed: Exhaustive docs: before/after state, logic flow, architectural implications.'
+
+# Input-budget heuristics (explained in the "Input budget" section below). Defined with the
+# other canonical defaults so `--print-knobs` can expose them before any env parsing.
+CHARS_PER_TOKEN=3 # heuristic, not tokenizer-measured
+PROMPT_OVERHEAD_CHARS=6000 # heuristic cushion, not measured
+MIN_DIFF_CHARS=2000 # floor so a tiny token budget still leaves a usable diff
+
+MODEL="${GEMINI_MODEL:-$DEFAULT_MODEL}"
+MAX_DIFF_CHARS="${GEMINI_MAX_DIFF_CHARS:-}"
+MAX_INPUT_TOKENS="${GEMINI_MAX_INPUT_TOKENS:-$DEFAULT_MAX_INPUT_TOKENS}"
+TIMEOUT="${GEMINI_TIMEOUT:-$DEFAULT_TIMEOUT}"
+# Body wrap width used by the post-processing pipeline below; the prompt asks for 82.
+BODY_WRAP_WIDTH=82
+# Soft target for the subject line in the prompt. Not a hard cap: the prompt must
+# keep the completeness caveat, because models treat a bare numeric limit as hard
+# and clip the thought to comply (observed regression; see the prompt wording).
+SUBJECT_WRAP_WIDTH=60
+
+# Stable, side-effect-free reader for tooling and the test suite: print the canonical
+# constants as NAME<TAB>value so callers do not copy literals or parse assignments.
+# Handled before any env-var expansion/fallback and before the git/curl work, so it
+# never warns and never depends on the caller's environment.
+case "${1:-}" in
+--print-knobs)
+  printf 'DEFAULT_MODEL\t%s\n' "$DEFAULT_MODEL"
+  printf 'DEFAULT_MAX_INPUT_TOKENS\t%s\n' "$DEFAULT_MAX_INPUT_TOKENS"
+  printf 'DEFAULT_TIMEOUT\t%s\n' "$DEFAULT_TIMEOUT"
+  printf 'CHARS_PER_TOKEN\t%s\n' "$CHARS_PER_TOKEN"
+  printf 'PROMPT_OVERHEAD_CHARS\t%s\n' "$PROMPT_OVERHEAD_CHARS"
+  printf 'MIN_DIFF_CHARS\t%s\n' "$MIN_DIFF_CHARS"
+  printf 'BODY_WRAP_WIDTH\t%s\n' "$BODY_WRAP_WIDTH"
+  printf 'SUBJECT_WRAP_WIDTH\t%s\n' "$SUBJECT_WRAP_WIDTH"
+  printf 'DETAIL_TEXT_MINIMAL\t%s\n' "$DETAIL_TEXT_MINIMAL"
+  printf 'DETAIL_TEXT_STANDARD\t%s\n' "$DETAIL_TEXT_STANDARD"
+  printf 'DETAIL_TEXT_DETAILED\t%s\n' "$DETAIL_TEXT_DETAILED"
+  exit 0
+  ;;
+esac
+
+# One representation of the knob fallback policy: a non-numeric, over-long, or zero-style
+# value falls back to $3. Leading zeros are normalized with 10# so "$((10#08))" is decimal,
+# not an invalid octal literal. Digit limits are checked before normalization, so a long
+# run of leading zeros still falls back rather than being silently shortened.
+validate_uint() {  # <value> <max_digits> <fallback> -> validated decimal on stdout
+  local value="$1" max_digits="$2" fallback="$3"
+  case "$value" in ''|*[!0-9]*) printf '%s\n' "$fallback"; return 0 ;; esac
+  if [ "${#value}" -gt "$max_digits" ]; then
+    printf '%s\n' "$fallback"
+    return 0
+  fi
+  value=$((10#$value))
+  [ "$value" -le 0 ] && value="$fallback"
+  printf '%s\n' "$value"
+}
+
+# --- Input budget ------------------------------------------------------------
+# The diff cap must reflect the model tier's INPUT token quota, not a fixed character
+# count: 30000 chars is harmless on a large-context paid model and can blow a free-tier
+# per-minute input quota outright, which surfaces as a silent "no message generated".
+# Derive the character cap from a token budget instead. The constants above are
+# deliberately conservative HEURISTICS, not measurements of Gemini's tokenizer or of a
+# tier's real per-minute quota: they have never been validated against either. 3 chars/token
+# assumes code tokenizes denser than prose, and 6000 chars is a fixed cushion for the prompt
+# boilerplate, stat block, branch/recent subjects and the model's own output. The resulting
+# cap therefore truncates early on purpose rather than risk a rejected request; tune
+# GEMINI_MAX_INPUT_TOKENS empirically for your tier. See README.md ("Use").
+# GEMINI_MAX_DIFF_CHARS, when set, remains an explicit manual override of the derived
+# value — it is a hard ceiling, never a widening of the token budget.
+
+MAX_INPUT_TOKENS="$(validate_uint "$MAX_INPUT_TOKENS" 9 "$DEFAULT_MAX_INPUT_TOKENS")"
+
+TOKEN_DERIVED_CHARS=$((MAX_INPUT_TOKENS * CHARS_PER_TOKEN - PROMPT_OVERHEAD_CHARS))
+# A tiny budget would leave no room for a diff at all; floor it so a misconfigured
+# (but numeric) value still produces a usable, if heavily truncated, request.
+[ "$TOKEN_DERIVED_CHARS" -lt "$MIN_DIFF_CHARS" ] && TOKEN_DERIVED_CHARS="$MIN_DIFF_CHARS"
+
+if [ -n "$MAX_DIFF_CHARS" ]; then
+  MAX_DIFF_CHARS="$(validate_uint "$MAX_DIFF_CHARS" 15 "$TOKEN_DERIVED_CHARS")"
+else
+  MAX_DIFF_CHARS=$TOKEN_DERIVED_CHARS
+fi
+# The token budget is a hard ceiling: an explicitly larger char cap is clamped to it
+# so a stale GEMINI_MAX_DIFF_CHARS cannot silently push the request past the tier quota.
+[ "$MAX_DIFF_CHARS" -gt "$TOKEN_DERIVED_CHARS" ] && MAX_DIFF_CHARS=$TOKEN_DERIVED_CHARS
+TIMEOUT="$(validate_uint "$TIMEOUT" 2 "$DEFAULT_TIMEOUT")"
+
+warn() { printf 'quad: %s\n' "$*" >&2; }
+DETAIL="${GEMINI_DETAIL_LEVEL:-minimal}"
+case "$DETAIL" in
+  [Mm][Ii][Nn][Ii][Mm][Aa][Ll])     DETAIL=minimal;  DETAIL_TEXT="$DETAIL_TEXT_MINIMAL" ;;
+  [Ss][Tt][Aa][Nn][Dd][Aa][Rr][Dd]) DETAIL=standard; DETAIL_TEXT="$DETAIL_TEXT_STANDARD" ;;
+  [Dd][Ee][Tt][Aa][Ii][Ll][Ee][Dd]) DETAIL=detailed; DETAIL_TEXT="$DETAIL_TEXT_DETAILED" ;;
+  *) warn "GEMINI_DETAIL_LEVEL '$DETAIL' is not one of minimal|standard|detailed; using minimal"
+     DETAIL=minimal; DETAIL_TEXT="$DETAIL_TEXT_MINIMAL" ;;
+esac
+case "$MODEL" in ''|*[!A-Za-z0-9._-]*) warn "GEMINI_MODEL '$MODEL' is not a valid model id; using '$DEFAULT_MODEL'"; MODEL="$DEFAULT_MODEL" ;; esac
+API_URL="https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent"
+
+# Greedily re-wrap stdin to <width> columns; blank lines delimit paragraphs.
+# A word longer than <width> sits on its own line (never split).
+wrap_text() {
+  local width="$1" line w cur=""
+  local -a words=()
+  while IFS= read -r line; do
+    if [[ "$line" =~ ^[[:space:]]*$ ]]; then
+      if [ -n "$cur" ]; then printf '%s\n' "$cur"; cur=""; fi
+      printf '\n'
+      continue
+    fi
+    IFS=' ' read -ra words <<< "$line"
+    for w in "${words[@]}"; do
+      if [ -z "$cur" ]; then
+        cur="$w"
+      elif [ $(( ${#cur} + 1 + ${#w} )) -le "$width" ]; then
+        cur="$cur $w"
+      else
+        printf '%s\n' "$cur"
+        cur="$w"
+      fi
+    done
+  done
+  if [ -n "$cur" ]; then printf '%s\n' "$cur"; fi
+}
+
+# Drop trailing connector words left by a truncated model response. Apply only to lines
+# that END a thought: the subject and the last non-empty body line. Intermediate wrapped
+# lines are left alone — a body line ending in "to" is usually a wrap point ("... to
+# verify..."), not a dangling fragment. A line is never emptied by this cleanup.
+clean_dangling_line() {  # <line> -> line with trailing connectors removed
+  local line="$1" prev
+  local re
+  # Kept in a variable: a literal ';' inside the [[ =~ ]] pattern would be parsed
+  # by bash as a command separator.
+  re='^(.*[[:space:]])(a|an|the|and|or|but|nor|yet|so|for|with|of|to|in|on|at|by|from|as)[.,;:!?]*[[:space:]]*$'
+  while [[ "$line" =~ $re ]]; do
+    prev="${BASH_REMATCH[1]}"
+    prev="${prev%"${prev##*[![:space:]]}"}"    # trim trailing whitespace
+    [ -n "$prev" ] || break
+    line="$prev"
+  done
+  printf '%s\n' "$line"
+}
+
+clean_dangling_words() {
+  local line
+  local -a lines=()
+  while IFS= read -r line; do lines+=("$line"); done
+  [ ${#lines[@]} -gt 0 ] || return 0
+  lines[0]="$(clean_dangling_line "${lines[0]}")"
+  local i=$((${#lines[@]} - 1))
+  while [ "$i" -ge 0 ] && [ -z "${lines[$i]//[[:space:]]/}" ]; do i=$((i - 1)); done
+  # Only clean the final line when it is a body line, not the subject again.
+  if [ "$i" -gt 0 ]; then
+    lines[$i]="$(clean_dangling_line "${lines[$i]}")"
+  fi
+  printf '%s\n' "${lines[@]}"
+}
+
+# --- Guards
+[ -n "$COMMIT_MSG_FILE" ] || exit 0
+[ "${SKIP_AI_COMMIT:-0}" = "1" ] && exit 0
+case "$COMMIT_SOURCE" in message|merge|squash|commit) exit 0 ;; esac  # -m, merge, squash, amend/-c/-C
+[ -r "$COMMIT_MSG_FILE" ] && [ -f "$COMMIT_MSG_FILE" ] || { warn "message file '$COMMIT_MSG_FILE' not readable (missing, not a regular file, or no permission); skipping"; exit 0; }
+
+for cmd in curl jq git grep sed tr dirname tail cat; do
+  command -v "$cmd" >/dev/null 2>&1 || { warn "'$cmd' not found; skipping"; exit 0; }
+done
+
+grep -qE '^[^#[:space:]]' "$COMMIT_MSG_FILE"; grc=$?              # message already has content?
+if [ "$grc" -eq 0 ]; then exit 0; fi
+if [ "$grc" -ge 2 ]; then warn "could not inspect message file '$COMMIT_MSG_FILE'; skipping"; exit 0; fi
+[ -w "$(dirname "$COMMIT_MSG_FILE")" ] || { warn "directory '$(dirname "$COMMIT_MSG_FILE")' is not writable; skipping"; exit 0; }
+
+[ -n "${GEMINI_API_KEY:-}" ] || { warn "GEMINI_API_KEY not set; skipping"; exit 0; }
+case "$GEMINI_API_KEY" in
+  *\"*|*\\*|*$'\r'*|*$'\n'*) warn "GEMINI_API_KEY contains characters unsafe for curl config; skipping"; exit 0 ;;
+esac
+
+# --- Collect context
+TMP="$(mktemp -d)" || { warn "mktemp -d failed; skipping"; exit 0; }
+SIBLING=""
+trap 'rm -rf "$TMP"; [ -z "$SIBLING" ] || rm -f "$SIBLING"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+# The EXCLUDES array below is generated from secret-excludes.registry. Run
+# `make generate-excludes` after editing the registry; never hand-edit the block.
+# All patterns are `*`-prefixed so they match at any depth (root included) under git's
+# default pathspec magic; case-insensitive everywhere. Do not drop the leading `*`.
+# BEGIN GENERATED EXCLUDES
+EXCLUDES=(':(exclude,icase)*.env'
+          ':(exclude,icase)*.env.*'
+          ':(exclude,icase)*.envrc*'
+          ':(exclude,icase)*.npmrc'
+          ':(exclude,icase)*.pypirc'
+          ':(exclude,icase)*.netrc'
+          ':(exclude,icase)*.git-credentials'
+          ':(exclude,icase)*credentials*.json'
+          ':(exclude,icase)*secrets.*'
+          ':(exclude,icase)*id_rsa*'
+          ':(exclude,icase)*id_dsa*'
+          ':(exclude,icase)*id_ecdsa*'
+          ':(exclude,icase)*id_ed25519*'
+          ':(exclude,icase)*.pgpass'
+          ':(exclude,icase)*.htpasswd'
+          ':(exclude,icase)*.docker/config.json'
+          ':(exclude,icase)*.kube/config'
+          ':(exclude,icase)*.aws/credentials'
+          ':(exclude,icase)*.m2/settings.xml'
+          ':(exclude,icase)*.ppk'
+          ':(exclude,icase)*.p12'
+          ':(exclude,icase)*.pfx'
+          ':(exclude,icase)*.jks'
+          ':(exclude,icase)*.keystore'
+          ':(exclude,icase)*.pem'
+          ':(exclude,icase)*.key'
+          ':(exclude,icase)*.tfstate*'
+          ':(exclude,icase)*.vault-token'
+          ':(exclude,icase)*.vault_pass'
+          ':(exclude,icase)*vault-password*'
+          ':(exclude,icase)*vault_password*'
+          ':(exclude,icase)*.keytab'
+          ':(exclude,icase)*.p8'
+          ':(exclude,icase)*.dockercfg'
+          ':(exclude,icase)*.yarnrc*'
+          ':(exclude,icase)*_netrc'
+          ':(exclude,icase)*.asc'
+          ':(exclude,icase)*.gpg'
+          ':(exclude,icase)*.cargo/credentials*'
+          ':(exclude,icase)*.gem/credentials'
+          ':(exclude,icase)*.lock'
+          ':(exclude,icase)*package-lock.json'
+          ':(exclude,icase)*npm-shrinkwrap.json'
+          ':(exclude,icase)*pnpm-lock.yaml'
+          ':(exclude,icase)*bun.lockb'
+          ':(exclude,icase)*.min.js'
+          ':(exclude,icase)*.min.css'
+          ':(exclude,icase)*.map')
+# END GENERATED EXCLUDES
+
+FULL_DIFF="$(git diff --no-ext-diff --no-textconv --cached --no-color --unified=2 -- . "${EXCLUDES[@]}" 2>/dev/null)"
+[ -n "$FULL_DIFF" ] || exit 0
+
+NOTE=""
+DIFF="$FULL_DIFF"
+if [ "${#FULL_DIFF}" -gt "$MAX_DIFF_CHARS" ]; then
+  CUT="${FULL_DIFF:0:$MAX_DIFF_CHARS}"
+  TRIMMED="${CUT%"${CUT##*$'\n'}"}"   # keep only complete lines
+  BUDGET_HINT="input budget ${MAX_INPUT_TOKENS} tokens"
+  if [ -n "$TRIMMED" ]; then
+    DIFF="$TRIMMED"
+    NOTE="(Diff truncated to the first ${MAX_DIFF_CHARS} characters (${BUDGET_HINT}); cut at a line boundary.)"
+  else
+    DIFF="$CUT"                       # no newline in cut: keep raw slice
+    NOTE="(Diff truncated to the first ${MAX_DIFF_CHARS} characters (${BUDGET_HINT}); no line boundary in the cut.)"
+  fi
+fi
+case "$DIFF" in *$'\n') ;; *) DIFF="$DIFF"$'\n' ;; esac
+
+# cap at 4000 bytes, and only drop the (possibly partial) first line when we know a cut happened;
+# slice bytes from a temp file so trailing newlines don't shift the window arithmetic;
+# a single >4000-byte line with no newline would make the tail-line drop empty, so fall back to the raw slice
+# stat capture is an unguarded tool: on failure stat.txt stays empty and STAT degrades to empty
+# (an accepted, non-blocking fallback, consistent with the unguarded-tool policy in AGENTS.md).
+git diff --no-ext-diff --no-textconv --cached --stat --no-color -- . "${EXCLUDES[@]}" > "$TMP/stat.txt" 2>/dev/null
+stat_bytes="$(wc -c < "$TMP/stat.txt")"
+case "$stat_bytes" in ''|*[!0-9]*) stat_bytes=0 ;; esac   # wc failed → treat as small, keep whole stat
+if [ "$stat_bytes" -gt 4000 ]; then
+  before="$(dd if="$TMP/stat.txt" bs=1 skip=$((stat_bytes-4001)) count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')"
+  if [ "$before" = '0a' ]; then
+    STAT="$(tail -c 4000 "$TMP/stat.txt")"        # cut lands on a line boundary: first line complete
+  else
+    STAT="$(tail -c 4000 "$TMP/stat.txt" | tail -n +2)"   # partial first line dropped
+    [ -z "$STAT" ] && STAT="$(tail -c 4000 "$TMP/stat.txt")"
+  fi
+  STAT="(Diff stat truncated to the last 4000 bytes.)
+$STAT"
+else
+  STAT="$(cat "$TMP/stat.txt")"
+fi
+# BRANCH: `git branch --show-current` prints nothing and exits 0 on a detached HEAD, which
+# would render a bare "Branch:" line. `rev-parse --abbrev-ref HEAD` yields the literal "HEAD"
+# there (and the branch name otherwise); rewrite that placeholder into a short SHA so the
+# model knows it is a detached checkout instead of seeing a blank or a misleading "HEAD".
+BRANCH="$(git branch --show-current 2>/dev/null)"
+if [ -z "$BRANCH" ]; then
+  BRANCH="$(git rev-parse --abbrev-ref HEAD 2>/dev/null)"
+  if [ -z "$BRANCH" ] || [ "$BRANCH" = HEAD ] || [ "$BRANCH" = '(detached)' ]; then
+    BRANCH="$(git rev-parse --short HEAD 2>/dev/null)"
+    [ -n "$BRANCH" ] && BRANCH="detached at $BRANCH"
+  fi
+fi
+RECENT="$(git log -5 --pretty=format:'%s' 2>/dev/null || true)"
+
+# --- Build request
+# The prompt is assembled, not interpolated: the static skeleton is always a printf
+# ARGUMENT (or a format holding nothing but %s), and every dynamic value — diff, stat,
+# branch, recent subjects, knobs — is passed as its own %s argument. No repository text
+# is ever re-parsed by the shell, so a `$`, a backtick, `$(...)` or a literal \r inside
+# the diff can neither be expanded nor corrupt the request. Adding static text here is
+# safe as long as it goes in as an argument; a format string must keep only %s and \n.
+{
+  printf '%s\n' 'A commit message is permanent technical documentation. Make a well formatted commit with a'
+  printf '**wrapped, meaningful Subject~%s line & Body~%s; follow the required detail level below for structure**\n\n' \
+    "$SUBJECT_WRAP_WIDTH" "$BODY_WRAP_WIDTH"
+  printf 'Required detail level (%s): %s\n\n' "$DETAIL" "$DETAIL_TEXT"
+  printf '%s %s\n' 'Branch:' "$BRANCH"
+  printf '%s\n' 'Recent commit subjects (match their style where sensible):'
+  printf '%s\n\n' "$RECENT"
+  printf '%s\n' 'Diff stat:'
+  printf '%s\n\n' "$STAT"
+  printf '%s\n' 'Staged diff:'
+  printf '%s\n' "$DIFF"
+  printf '%s\n' "$NOTE"
+} > "$TMP/prompt.txt"
+
+jq -n --rawfile p "$TMP/prompt.txt" '{contents:[{parts:[{text:$p}]}]}' > "$TMP/body.json" || { warn "could not build request payload; skipping"; exit 0; }
+
+# --- Call Gemini (key goes via stdin config so it never shows up in `ps`) --
+# --max-filesize caps the response; on exceed curl fails and the hook no-ops.
+RESPONSE="$(printf 'header = "x-goog-api-key: %s"\n' "$GEMINI_API_KEY" |
+  curl -sS --max-time "$TIMEOUT" --max-filesize 10485760 -K - \
+    -H 'Content-Type: application/json' \
+    -d @"$TMP/body.json" "$API_URL" 2>"$TMP/curl.err")"
+
+MSG="$(printf '%s' "$RESPONSE" |
+  jq -r '[.candidates[0].content.parts[]? | .text // empty] | join("")' 2>/dev/null)"
+
+if [ -z "$MSG" ]; then
+  ERR="$(printf '%s' "$RESPONSE" | jq -r '.error.message // empty' 2>/dev/null)"
+  [ -n "$ERR" ] || ERR="$(cat "$TMP/curl.err" 2>/dev/null)"
+  ERR="$(printf '%s' "$ERR" | tr -d '\000-\010\013-\037\177' | head -c 200)"
+  warn "no message generated${ERR:+: $ERR}"
+  exit 0
+fi
+
+# Strip stray code fences and leading blank lines; C0/DEL controls can be smuggled
+# via a hostile model response (echoing attacker-controlled diff content) and fire
+# as terminal escapes when the committer reads the log;
+# tabs are expanded so the wrap width counts visible columns consistently.
+MSG="$(printf '%s' "$MSG" | tr -d '\000-\010\013-\037\177' | tr '\t' ' ' | sed -E -e '/^[[:space:]]*[`~]{3,}([A-Za-z0-9_.+#-]+)?[[:space:]]*$/d' -e '/[^[:space:]]/,$!d')"
+[ -n "$MSG" ] || { warn "response contained only formatting noise; skipping"; exit 0; }
+
+# --- Post-processing pipeline: clean the tail, split, re-wrap the body, reassemble.
+# This used to be dead code (SUBJ/REM/BODY were computed but never written back); the
+# wrap_text helper above was likewise unused. Both are now the single output path.
+MSG="$(printf '%s\n' "$MSG" | clean_dangling_words)"
+SUBJ="${MSG%%$'\n'*}"
+REM="${MSG#"$SUBJ"}"
+BODY="${REM#$'\n'}"
+BODY="$(printf '%s' "$BODY" | sed -e '/[^[:space:]]/,$!d')"   # collapse leading blank lines
+if [ -n "$BODY" ]; then
+  WRAPPED="$(printf '%s\n' "$BODY" | wrap_text "$BODY_WRAP_WIDTH")"
+  MSG="$SUBJ"$'\n\n'"$WRAPPED"
+else
+  MSG="$SUBJ"
+fi
+
+# --- Prepend draft; atomic-ish write into the same directory as the msg file
+# mktemp template in the msg dir (same filesystem for mv; unpredictable name, no clobber)
+SIBLING="$(mktemp "${COMMIT_MSG_FILE}.ai-commit.XXXXXX" 2>/dev/null)" || { warn "could not create temp sibling for '$COMMIT_MSG_FILE'; skipping"; exit 0; }
+chmod 0644 "$SIBLING" || { warn "could not chmod sibling temp file '$SIBLING'; skipping"; exit 0; }
+if { printf '%s\n\n' "$MSG"; cat "$COMMIT_MSG_FILE"; } > "$SIBLING" 2>/dev/null &&
+  mv -f "$SIBLING" "$COMMIT_MSG_FILE"; then
+  SIBLING=""
+  exit 0
+fi
+warn "could not write message file; leaving it unchanged"   # the EXIT trap removes $SIBLING
+exit 0

@@ -1,0 +1,17 @@
+{
+  "name": "quad",
+  "version": "1.0.2",
+  "private": true,
+  "type": "module",
+  "description": "Gemini-backed Conventional Commit message drafting for Git, rewritten in Bun/TypeScript",
+  "license": "MIT",
+  "scripts": {
+    "build": "bun run tools/build-hook.ts",
+    "test": "bun test",
+    "fmt": "bun fmt",
+    "check": "bun check"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5"
+  }
+}

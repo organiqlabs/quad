@@ -1,7 +1,7 @@
 # AGENTS.md
 
-Standalone Gemini-backed commit-message drafting hook. Files: `prepare-commit-msg` (bash),
-`prepare-commit-msg.test.sh` (POSIX-only harness), `README.md`, `.gitignore`,
+Standalone Gemini-backed commit-message drafting hook. Files: `prepare-commit-msg` (POSIX sh preamble + bundled TypeScript run by Bun),
+`tests/` (Bun test suites), `tools/` (Bun generators and checker), `README.md`, `.gitignore`,
 `.gitattributes`, `LICENSE` (MIT), `install.sh` (curl installer for the hook; default
 target is the global git hooks directory — sets `core.hooksPath` to
 `~/.config/git/hooks` globally after a successful global install when unset;
@@ -15,7 +15,7 @@ toolchain commands. This repo is published as `organiqlabs/quad` — `install.sh
 downloads the release tag defined by `TAG` in `install.sh`, not the worktree. See
 `RELEASING.md` for the release procedure; `TAG` is the single source of truth and
 `make check-version` verifies the release-bearing files (`install.sh`, `README.md`) match it.
-Read the tag through `bash install.sh --print-tag`; `check-version.sh` and its suite consume
+Read the tag through `bash install.sh --print-tag`; `tools/check-version.ts` and its suite consume
 that stable reader instead of parsing the assignment.
 Unrelated docs may quote historical versions without blocking a bump.
 
@@ -36,16 +36,16 @@ Unrelated docs may quote historical versions without blocking a bump.
 ## Behavior contract (preserve when editing)
 
 - Never blocks a commit: every failure path warns on stderr and `exit 0`.
-  `set -u` only, no `set -e`. Sole exception: SIGINT/SIGTERM (the user or git aborts the commit
-  anyway) clean up and exit 130/143.
-- Silent no-op when: no message-file argument; `SKIP_AI_COMMIT=1` (checked before any git/curl
+  TypeScript runs under Bun with strict mode. Sole exception: SIGINT/SIGTERM (the user or git
+  aborts the commit anyway) clean up and exit 130/143.
+- Silent no-op when: no message-file argument; `SKIP_AI_COMMIT=1` (checked before any git/network
   call); commit source is `message|merge|squash|commit` (i.e. `-m`, merge, squash, amend); the
   message file already has non-comment content; the staged diff is empty.
 - Warns and exits 0 (message/file untouched) when: the message file is not readable, a directory,
-  or a fifo; `curl`/`jq`/`git`/`grep`/`sed`/`tr`/`dirname`/`tail`/`cat` missing; `grep` cannot inspect the message file
+  or a fifo; `git` (or Bun in the sh preamble) missing; the message file cannot be inspected
   (rc≥2); the message directory is not writable; `GEMINI_API_KEY` unset or contains characters
-  unsafe for the curl config (`"`, `\`, CR, LF); the response is unparseable, empty after
-  fence-stripping, or over 10 MiB (`--max-filesize 10485760`).
+  unsafe for the request header (`"`, `\`, CR, LF); the response is unparseable, empty after
+  fence-stripping, or over 10 MiB.
 - Diff excludes (case-insensitive, matched at any depth — root and nested; `*`-prefixed
   patterns apply everywhere):
   <!-- BEGIN GENERATED DENY-LIST -->
@@ -59,14 +59,17 @@ Unrelated docs may quote historical versions without blocking a bump.
   - Yarnrc auth: `*.yarnrc*`.
   - Lockfiles: `*.lock`, `*package-lock.json`, `*npm-shrinkwrap.json`, `*pnpm-lock.yaml`, `*bun.lockb`.
   - Minified assets: `*.min.js`, `*.min.css`, `*.map`.
+
   <!-- END GENERATED DENY-LIST -->
+
   The deny-list errs on the safe side by design: a legitimate source file whose name matches an
   exclude pattern (e.g. `*secrets.*`) is kept out of the payload; tightening it risks leaking a real
   credential. Keep these intact — they exist so secrets never reach the API.
-  `prepare-commit-msg.test.sh` has sentinel matrix tests for them (`# 16`). The list and the
+  `tests/sentinels.test.ts` has the generated sentinel matrix. The list and the
   sentinel matrix are generated from `secret-excludes.registry` by `make generate-excludes`;
   edit only the registry, never the generated blocks.
-- API key goes to curl via `-K -` on stdin, never argv (keeps it out of `ps`). Don't "simplify" this.
+
+- API key goes in the request header, never argv (keeps it out of `ps`). Don't "simplify" this.
 
 <!-- BEGIN GENERATED KNOB CONTRACT -->
 
@@ -91,14 +94,14 @@ Unrelated docs may quote historical versions without blocking a bump.
   `GEMINI_MAX_DIFF_CHARS` non-numeric, ≤0, or >15 digits → the token-derived cap;
   `GEMINI_TIMEOUT` non-numeric, ≤0, or >2 digits → 20. `git diff` runs with `--no-ext-diff --no-textconv`
   so user config/textconv drivers can't alter or leak the payload; `--stat` is capped at
-  4000 bytes (byte-accurate `wc -c` precheck; a possibly partial first tail line is dropped on cut;
+  4000 bytes (byte-accurate precheck; a possibly partial first tail line is dropped on cut;
   a single >4000-byte stat line with no newline is kept as the raw 4000-byte slice).
 - Output: Conventional Commits is requested in the prompt; there is no configurable subject or
   body knob. After fence/control-char stripping, the response goes through one post-processing
   pipeline: `clean_dangling_words` drops trailing connector words from the last non-empty line,
   then `wrap_text` re-wraps the body to a fixed 82 columns (`BODY_WRAP_WIDTH`), reassembling it
   under the untouched subject. Prepends the draft above git's existing comment block (written
-  via same-dir temp file + `mv`).
+  via same-dir temp file + rename).
 - `GEMINI_DETAIL_LEVEL` picks the detail tier sent in the prompt: `minimal` (default) | `standard`
   | `detailed` (case-insensitive); anything unrecognized warns and falls back to minimal. It does
   not alter the message text.
@@ -116,7 +119,7 @@ Unrelated docs may quote historical versions without blocking a bump.
   environment-dependent and deliberately outside `make test`. If it reports STALE, refresh
   the local copy with `install -m755 prepare-commit-msg "$(git rev-parse --git-path hooks)/prepare-commit-msg"`.
 - `make check-release` is the network release gate: it reads `TAG` via
-  `bash install.sh --print-tag`, fetches `checksums.txt`, `install.sh` and
+  `bash install.sh --print-tag`, fetches `checksums.txt`, `install.sh`, `installer.js` and
   `prepare-commit-msg` from that tag, verifies the published hashes, and performs a
   throwaway `--dir` install in a scratch repo. It requires network access and
   `curl`, `git`, `awk`, `grep`, `mktemp` and `cmp`. Run it after pushing a tag; it is
@@ -127,26 +130,18 @@ Unrelated docs may quote historical versions without blocking a bump.
   fails on a stale block. Never hand-edit a generated block. The hook stays self-contained,
   so the release has no runtime dependency on the registry.
 - The knob reference in README.md and AGENTS.md is generated from the constants in
-  `prepare-commit-msg` by `make generate-knobs`; `make check-generated` (part of `make test`)
-  fails on a stale block. Edit the hook constants, never the generated blocks.
-- Deps: `bash`. The installer needs `curl`, `git`, `awk`, `sed`, `sort`, `find`, and
-  `sha256sum` (or `shasum` on BSD/macOS) — checked up front, exit 1 if missing — plus
-  `mktemp`, `mkdir`, `cp`, `chmod` and `mv` (unchecked; install fails without them). The
-  hook guards `curl`/`jq`/`git`/`grep`/`sed`/`tr`/`dirname`/`tail`/`cat` (warn + exit 0);
-  its other userland (`wc`/`head`/`mktemp`/`mv`/`chmod`/`rm`/`dd`/`od`) degrades silently
-  without blocking the commit. `make test` adds `make`, `awk` and `sort`; the diff-stat cap
-  relies on POSIX `dd`/`od`.
-- `make test` runs `bash -n` on the hook, installer and checker scripts, `check-version.sh`
-  and its own suite, the hook and installer suites, and a checksum recompute/diff.
-  `check-version.test.sh` builds scratch git repos (no network) and asserts the checker
-  fails rather than passing vacuously when it cannot scan (`git grep` outside a work tree).
-  A broken `--print-tag` reader also fails the checker (case 7) instead of
-  scanning with an empty tag.
-  The hook suite prints `all tests passed (N tests)`
-  and exits 0 (or `FAILURES (N tests)` and exits 1). Deps: git/jq + POSIX tools (seq, awk,
-  sed, wc, tr, sort, ln, chmod, mktemp, cmp, sha1sum (or `shasum -a 1`), mkfifo, id, env, cp,
-  dirname, cat, head, tail); the `awk`/`cmp`/`sha1sum` are not coreutils. It stubs `curl` in
-  scratch PATHs, never touches the network, and runs in temp git repos with
-  `GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null`.
-- The installer suite stubs `curl` the same way and sandboxes `HOME`/`GIT_CONFIG_GLOBAL` per
-  case, so it never touches the real home or this machine's global git config.
+  `src/hook/knobs.ts` by `make generate-knobs`; `make check-generated` (part of `make test`)
+  fails on a stale block. Edit the TypeScript constants, never the generated blocks.
+- Deps: `bash` for the install bootstrap and **Bun 1.4+** for the hook and installer. The
+  hook is a single file: a POSIX sh preamble execs Bun; with no Bun on `PATH` it warns and
+  exits 0. The API key travels in the request header, never argv. The bootstrap needs
+  `curl`, `git`, `awk` and `sha256sum`/`shasum` for piped installs; a checkout only needs
+  `git`. The hook only shells out to git.
+- `make test` runs `bun check`, `bun fmt --check src tools tests`, both generators in check
+  mode, the version checker and its suite, a checksum recompute/diff, and the `bun test`
+  hook and installer suites. The version suite builds scratch git repos (no network) and
+  asserts the checker fails rather than passing vacuously when it cannot scan. The hook
+  suites use a local stub server for the API, never touch the network, and run in temp git
+  repos with isolated `GIT_CONFIG_NOSYSTEM`/`GIT_CONFIG_GLOBAL`.
+- The installer suite serves the published artifacts from a local stub and sandboxes
+  `HOME`/`GIT_CONFIG_GLOBAL` per case, so it never touches the real home or global config.
