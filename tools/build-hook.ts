@@ -10,6 +10,7 @@ import { join, resolve } from "node:path";
 const PREAMBLE = [
   "#!/bin/sh",
   "':' //; command -v bun >/dev/null 2>&1 || { printf 'quad: bun not found\\n' >&2; exit 0; }; exec bun \"$0\" \"$@\"",
+  "// quad-hook-signature: managed",
 ].join("\n");
 
 const root = resolve(import.meta.dir, "..");

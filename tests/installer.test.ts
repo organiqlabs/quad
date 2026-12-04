@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { looksLikeQuadHook } from "../src/installer/hooks-path";
 import { ROOT, scratchRepo } from "./helpers/repo";
 
 function sha(path: string): string {
@@ -64,6 +65,45 @@ describe("installer", () => {
       expect(readFileSync(dest, "utf8")).toBe(
         readFileSync(join(ROOT, "prepare-commit-msg"), "utf8"),
       );
+    } finally {
+      server.stop();
+      s.cleanup();
+    }
+  });
+
+  test("recognises the published bundle and the historical shell forms", () => {
+    expect(looksLikeQuadHook(join(ROOT, "prepare-commit-msg"))).toBe(true);
+    const s = scratchRepo("install-ownership");
+    try {
+      const legacy = join(s.dir, "legacy-hook");
+      writeFileSync(legacy, "#!/bin/sh\nwarn() { printf 'quad: %s\\n' \"$*\"; }\n");
+      expect(looksLikeQuadHook(legacy)).toBe(true);
+      const foreign = join(s.dir, "foreign-hook");
+      writeFileSync(foreign, "#!/bin/sh\necho foreign\n");
+      expect(looksLikeQuadHook(foreign)).toBe(false);
+    } finally {
+      s.cleanup();
+    }
+  });
+
+  test("upgrades an older quad hook without --force and backs it up", async () => {
+    const server = servePublished();
+    const s = scratchRepo("install-upgrade");
+    try {
+      const url = `http://localhost:${server.port}`;
+      expect((await runInstaller(s, url, ["--dir", s.dir])).code).toBe(0);
+      const dest = join(s.dir, ".git/hooks/prepare-commit-msg");
+      const published = readFileSync(dest, "utf8");
+      writeFileSync(dest, `${published}\n# older release\n`);
+      const r = await runInstaller(s, url, ["--dir", s.dir]);
+      expect(r.code).toBe(0);
+      expect(r.out).toContain("upgrading to");
+      expect(readFileSync(dest, "utf8")).toBe(published);
+      const backups = readdirSync(dirname(dest)).filter((n) =>
+        n.startsWith("prepare-commit-msg.bak."),
+      );
+      expect(backups.length).toBe(1);
+      expect(readFileSync(join(dirname(dest), backups[0]!), "utf8")).toContain("# older release");
     } finally {
       server.stop();
       s.cleanup();

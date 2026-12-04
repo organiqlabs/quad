@@ -1,5 +1,6 @@
 #!/bin/sh
 ':' //; command -v bun >/dev/null 2>&1 || { printf 'quad: bun not found\n' >&2; exit 0; }; exec bun "$0" "$@"
+// quad-hook-signature: managed
 // @bun
 
 // src/hook/main.ts

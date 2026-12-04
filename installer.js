@@ -192,9 +192,10 @@ function looksLikeQuadHook(path) {
   try {
     const text = readFileSync2(path, "utf8");
     return (
-      /^# quad-hook-signature: managed$/m.test(text) ||
+      /^(?:#|\/\/) quad-hook-signature: managed$/m.test(text) ||
       /^warn\(\) \{ printf 'quad: %s/m.test(text) ||
-      /^warn\(\) \{ printf 'hoosky: %s/m.test(text)
+      /^warn\(\) \{ printf 'hoosky: %s/m.test(text) ||
+      (text.includes("quad: bun not found") && text.includes('exec bun "$0" "$@"'))
     );
   } catch {
     return false;

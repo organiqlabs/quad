@@ -145,14 +145,21 @@ export function repoHooksDir(repo: string): string | null {
   return hd.startsWith("/") ? hd : resolve(repo, hd);
 }
 
-/** Explicit ownership marker, plus the two historical warning prefixes. */
+/**
+ * Ownership check, not a version check: the published Bun bundle carries a JS-safe
+ * marker, older bundles predate it but still carry the distinctive preamble, and the
+ * original shell hooks carried a warning prefix. Recognising all three lets a bumped
+ * installer upgrade or uninstall its own hook without --force while still refusing a
+ * foreign one.
+ */
 export function looksLikeQuadHook(path: string): boolean {
   try {
     const text = readFileSync(path, "utf8");
     return (
-      /^# quad-hook-signature: managed$/m.test(text) ||
+      /^(?:#|\/\/) quad-hook-signature: managed$/m.test(text) ||
       /^warn\(\) \{ printf 'quad: %s/m.test(text) ||
-      /^warn\(\) \{ printf 'hoosky: %s/m.test(text)
+      /^warn\(\) \{ printf 'hoosky: %s/m.test(text) ||
+      (text.includes("quad: bun not found") && text.includes('exec bun "$0" "$@"'))
     );
   } catch {
     return false;
