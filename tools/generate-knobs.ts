@@ -4,7 +4,8 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { DEFAULTS } from "../src/hook/knobs";
+import { DEFAULTS, LIMITS } from "../src/hook/knobs";
+import { MAX_RESPONSE_BYTES } from "../src/hook/response";
 import { KNOBS_BEGIN, KNOBS_END, replaceBlock } from "../src/shared/generated";
 
 const root = resolve(import.meta.dir, "..");
@@ -31,11 +32,11 @@ const v: Record<string, string | number> = {
   OVERHEAD: d.PROMPT_OVERHEAD_CHARS,
   FLOOR: d.MIN_DIFF_CHARS,
   CAP: cap,
-  D_TOKENS: 9,
-  D_DIFF: 15,
-  D_TIMEOUT: 2,
-  STAT_BYTES: 4000,
-  FILESIZE: 10485760,
+  D_TOKENS: LIMITS.MAX_DIGITS_TOKENS,
+  D_DIFF: LIMITS.MAX_DIGITS_DIFF,
+  D_TIMEOUT: LIMITS.MAX_DIGITS_TIMEOUT,
+  STAT_BYTES: LIMITS.STAT_CAP_BYTES,
+  RESPONSE_MIB: MAX_RESPONSE_BYTES / (1024 * 1024),
 };
 
 function fill(template: string): string {
@@ -75,7 +76,7 @@ lower it; on a paid tier, raise it.**
 Setting \`GEMINI_MAX_DIFF_CHARS\` explicitly overrides the derived value but can only narrow it — a
 larger value is clamped down, because the token budget is the hard ceiling. If the cap falls
 mid-line, the raw slice is used and the truncation note says so; the note also names the token
-budget that caused the cut. API responses over 10 MiB are refused by the transport.
+budget that caused the cut. API responses over {{RESPONSE_MIB}} MiB are refused by the transport.
 `;
 
 const agentsTemplate = `- Diff cap is derived from an **input-token budget**, not a blind constant:

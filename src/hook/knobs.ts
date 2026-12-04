@@ -17,6 +17,21 @@ export const DEFAULTS = {
 
 export const MODEL_RE = /^[A-Za-z0-9._-]+$/;
 
+/**
+ * Numeric validation limits mirrored verbatim in the knob documentation
+ * (tools/generate-knobs.ts). Change them here, never in the docs.
+ */
+export const LIMITS = {
+  /** Digit ceiling for GEMINI_MAX_INPUT_TOKENS. */
+  MAX_DIGITS_TOKENS: 9,
+  /** Digit ceiling for GEMINI_MAX_DIFF_CHARS. */
+  MAX_DIGITS_DIFF: 15,
+  /** Digit ceiling for GEMINI_TIMEOUT. */
+  MAX_DIGITS_TIMEOUT: 2,
+  /** Byte cap applied to `git diff --stat` output. */
+  STAT_CAP_BYTES: 4000,
+} as const;
+
 /** The stable, side-effect-free reader used by tooling and the test suite. */
 export function printKnobs(write: (s: string) => void): void {
   for (const [name, value] of Object.entries(DEFAULTS)) {
@@ -61,19 +76,23 @@ export function resolveKnobs(env: NodeJS.ProcessEnv): KnobResult {
   const modelValid = MODEL_RE.test(rawModel);
   const model = modelValid ? rawModel : d.DEFAULT_MODEL;
 
-  const maxInputTokens = validateUint(env.GEMINI_MAX_INPUT_TOKENS, 9, d.DEFAULT_MAX_INPUT_TOKENS);
+  const maxInputTokens = validateUint(
+    env.GEMINI_MAX_INPUT_TOKENS,
+    LIMITS.MAX_DIGITS_TOKENS,
+    d.DEFAULT_MAX_INPUT_TOKENS,
+  );
   const tokenDerived = Math.max(
     d.MIN_DIFF_CHARS,
     maxInputTokens * d.CHARS_PER_TOKEN - d.PROMPT_OVERHEAD_CHARS,
   );
   let maxDiffChars = tokenDerived;
   if (env.GEMINI_MAX_DIFF_CHARS) {
-    maxDiffChars = validateUint(env.GEMINI_MAX_DIFF_CHARS, 15, tokenDerived);
+    maxDiffChars = validateUint(env.GEMINI_MAX_DIFF_CHARS, LIMITS.MAX_DIGITS_DIFF, tokenDerived);
   }
   // The token budget is a hard ceiling; an explicit override may only narrow.
   if (maxDiffChars > tokenDerived) maxDiffChars = tokenDerived;
 
-  const timeout = validateUint(env.GEMINI_TIMEOUT, 2, d.DEFAULT_TIMEOUT);
+  const timeout = validateUint(env.GEMINI_TIMEOUT, LIMITS.MAX_DIGITS_TIMEOUT, d.DEFAULT_TIMEOUT);
 
   const rawDetail = env.GEMINI_DETAIL_LEVEL ?? "minimal";
   let detail: DetailLevel = "minimal";

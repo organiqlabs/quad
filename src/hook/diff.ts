@@ -2,7 +2,7 @@
 
 import { spawnSync } from "node:child_process";
 import { EXCLUDES } from "./excludes";
-import { type Knobs } from "./knobs";
+import { LIMITS, type Knobs } from "./knobs";
 
 function git(args: string[], cwd: string): string {
   const r = spawnSync("git", args, { encoding: "utf8", cwd });
@@ -57,9 +57,10 @@ export function collectDiff(knobs: Knobs, cwd = process.cwd()): DiffContext | nu
 
   const statBytes = gitBytes([...base, "--stat", "--no-color", "--", ".", ...EXCLUDES], cwd);
   let stat: string;
-  if (statBytes.length > 4000) {
-    const before = statBytes[statBytes.length - 4001];
-    const tail = statBytes.subarray(statBytes.length - 4000);
+  const statCap = LIMITS.STAT_CAP_BYTES;
+  if (statBytes.length > statCap) {
+    const before = statBytes[statBytes.length - statCap - 1];
+    const tail = statBytes.subarray(statBytes.length - statCap);
     if (before === 0x0a) {
       stat = tail.toString("utf8");
     } else {
@@ -67,7 +68,7 @@ export function collectDiff(knobs: Knobs, cwd = process.cwd()): DiffContext | nu
       stat = nl < 0 ? "" : tail.subarray(nl + 1).toString("utf8");
       if (!stat) stat = tail.toString("utf8");
     }
-    stat = `(Diff stat truncated to the last 4000 bytes.)\n${stat}`;
+    stat = `(Diff stat truncated to the last ${statCap} bytes.)\n${stat}`;
   } else {
     stat = statBytes.toString("utf8");
   }
