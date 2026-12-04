@@ -47,7 +47,8 @@ async function run(): Promise<void> {
   }
 
   // The TypeScript hook only shells out to git. The reference guarded nine tools;
-  // the rest are no longer used and guarding them would be false (tracked in plan.md).
+  // the rest are no longer used, and guarding a tool the hook never runs would be
+  // false: the guard could only ever fire spuriously or mask a real absence.
   if (!runGit(["--version"]).ok) {
     warn("'git' not found; skipping");
     return;
