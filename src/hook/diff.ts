@@ -2,7 +2,7 @@
 
 import { spawnSync } from "node:child_process";
 import { EXCLUDES } from "./excludes";
-import { DEFAULTS, type Knobs } from "./knobs";
+import { type Knobs } from "./knobs";
 
 function git(args: string[], cwd: string): string {
   const r = spawnSync("git", args, { encoding: "utf8", cwd });
@@ -84,8 +84,3 @@ export function collectDiff(knobs: Knobs, cwd = process.cwd()): DiffContext | nu
 
   return { diff, note, stat, branch, recent };
 }
-
-export const WRAP_WIDTHS = {
-  subject: DEFAULTS.SUBJECT_WRAP_WIDTH,
-  body: DEFAULTS.BODY_WRAP_WIDTH,
-};

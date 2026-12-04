@@ -5,6 +5,13 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import {
+  DENY_BEGIN,
+  DENY_END,
+  renderDenyList,
+  replaceBlock,
+  replaceMarkedBlock,
+} from "../src/shared/generated";
 import { parseRegistry, toGitPathspec, type ExcludeEntry } from "../src/shared/registry";
 
 const root = resolve(import.meta.dir, "..");
@@ -18,8 +25,8 @@ const files = {
 const markers = {
   hook: ["// BEGIN GENERATED EXCLUDES", "// END GENERATED EXCLUDES"],
   sentinels: ["// BEGIN GENERATED SENTINELS", "// END GENERATED SENTINELS"],
-  readme: ["<!-- BEGIN GENERATED DENY-LIST -->", "<!-- END GENERATED DENY-LIST -->"],
-  agents: ["  <!-- BEGIN GENERATED DENY-LIST -->", "  <!-- END GENERATED DENY-LIST -->"],
+  readme: [DENY_BEGIN, DENY_END],
+  agents: [DENY_BEGIN, DENY_END],
 } as const;
 
 const check = process.argv[2] === "--check";
@@ -56,26 +63,11 @@ function sentinelPayload(registry: ReturnType<typeof parseRegistry>): string {
   ].join("\n");
 }
 
-function docPayload(entries: ExcludeEntry[], indent: string): string {
-  const groups: { label: string; globs: string[] }[] = [];
-  const byCategory = new Map<string, { label: string; globs: string[] }>();
-  for (const entry of entries) {
-    let group = byCategory.get(entry.category);
-    if (!group) {
-      group = { label: entry.label || entry.category, globs: [] };
-      byCategory.set(entry.category, group);
-      groups.push(group);
-    }
-    group.globs.push(`\`${entry.glob}\``);
-  }
-  return groups.map((g) => `${indent}- ${g.label}: ${g.globs.join(", ")}.`).join("\n");
-}
-
 const payloads: Record<keyof typeof files, string> = {
   hook: hookPayload(registry.entries),
   sentinels: sentinelPayload(registry),
-  readme: docPayload(registry.entries, ""),
-  agents: docPayload(registry.entries, "  "),
+  readme: renderDenyList(registry.entries),
+  agents: renderDenyList(registry.entries, "  "),
 };
 
 let failed = false;
@@ -89,12 +81,10 @@ for (const key of Object.keys(files) as (keyof typeof files)[]) {
     process.stderr.write(`generate-excludes: marker not found in ${path}: ${begin}\n`);
     process.exit(1);
   }
-  // Hook and sentinel payloads include their own markers; doc payloads are bodies only,
-  // so the surrounding markers come from the existing file.
   const out =
     key === "hook" || key === "sentinels"
-      ? `${text.slice(0, start)}${payloads[key]}${text.slice(stop + end.length)}`
-      : `${text.slice(0, start + begin.length)}\n\n${payloads[key]}\n\n${text.slice(stop)}`;
+      ? replaceMarkedBlock(text, begin, end, payloads[key])
+      : replaceBlock(text, begin, end, payloads[key]);
   if (check) {
     if (out !== text) {
       process.stderr.write(

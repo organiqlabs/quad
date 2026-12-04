@@ -1,7 +1,7 @@
 /** Published-artifact download and sha256 verification. */
 
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 
 /**
  * RAW base. Test seam only, documented in README under installer download overrides:
@@ -53,8 +53,4 @@ export async function downloadVerified(
     );
   }
   return bytes;
-}
-
-export function writeArtifact(path: string, bytes: Uint8Array): void {
-  writeFileSync(path, bytes, { mode: 0o644 });
 }

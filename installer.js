@@ -11,13 +11,13 @@ import {
   mkdtempSync,
   renameSync,
   rmSync,
-  writeFileSync as writeFileSync2,
+  writeFileSync,
 } from "fs";
 import { tmpdir } from "os";
 
 // src/installer/checksum.ts
 import { createHash } from "crypto";
-import { readFileSync, writeFileSync } from "fs";
+import { readFileSync } from "fs";
 function rawBase(env) {
   return (
     env.QUAD_RAW_URL ??
@@ -57,7 +57,7 @@ async function downloadVerified(raw, filename, expected) {
 
 // src/installer/hooks-path.ts
 import { spawnSync } from "child_process";
-import { existsSync, readdirSync, readFileSync as readFileSync2, statSync } from "fs";
+import { existsSync, readdirSync, readFileSync as readFileSync2 } from "fs";
 import { resolve } from "path";
 var HOOK_NAME = "prepare-commit-msg";
 var MANAGED_KEY = "quad.hooksPathManaged";
@@ -393,7 +393,7 @@ function installOne(kind, target, opts, hookSum, downloaded) {
     return false;
   }
   try {
-    writeFileSync2(dest, downloaded);
+    writeFileSync(dest, downloaded);
     chmodSync(dest, 493);
   } catch {
     err(`${label}: could not copy hook to ${dest}`);

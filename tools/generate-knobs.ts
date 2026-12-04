@@ -5,6 +5,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DEFAULTS } from "../src/hook/knobs";
+import { KNOBS_BEGIN, KNOBS_END, replaceBlock } from "../src/shared/generated";
 
 const root = resolve(import.meta.dir, "..");
 const readmePath = join(root, "README.md");
@@ -111,24 +112,20 @@ const agentsTemplate = `- Diff cap is derived from an **input-token budget**, no
   not alter the message text.
 `;
 
-const markers = {
-  readme: ["<!-- BEGIN GENERATED KNOBS -->", "<!-- END GENERATED KNOBS -->"],
-  agents: ["<!-- BEGIN GENERATED KNOB CONTRACT -->", "<!-- END GENERATED KNOB CONTRACT -->"],
-} as const;
+const AGENTS_BEGIN = "<!-- BEGIN GENERATED KNOB CONTRACT -->";
+const AGENTS_END = "<!-- END GENERATED KNOB CONTRACT -->";
 
 let failed = false;
-for (const [path, [begin, end], payload] of [
-  [readmePath, markers.readme, fill(readmeTemplate)],
-  [agentsPath, markers.agents, fill(agentsTemplate)],
+for (const [path, begin, end, payload] of [
+  [readmePath, KNOBS_BEGIN, KNOBS_END, fill(readmeTemplate)],
+  [agentsPath, AGENTS_BEGIN, AGENTS_END, fill(agentsTemplate)],
 ] as const) {
   const text = readFileSync(path, "utf8");
-  const start = text.indexOf(begin);
-  const stop = text.indexOf(end, start + begin.length);
-  if (start < 0 || stop < 0) {
+  if (text.indexOf(begin) < 0 || text.indexOf(end) < 0) {
     process.stderr.write(`generate-knobs: marker not found in ${path}: ${begin}\n`);
     process.exit(1);
   }
-  const out = `${text.slice(0, start + begin.length)}\n\n${payload.trimEnd()}\n\n${text.slice(stop)}`;
+  const out = replaceBlock(text, begin, end, payload.trimEnd());
   if (check) {
     if (out !== text) {
       process.stderr.write(

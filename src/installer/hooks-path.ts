@@ -1,7 +1,7 @@
 /** Git hooks-directory resolution, ownership bookkeeping, and uninstall restoration. */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 export const HOOK_NAME = "prepare-commit-msg";
@@ -157,14 +157,6 @@ export function looksLikeQuadHook(path: string): boolean {
       /^warn\(\) \{ printf 'quad: %s/m.test(text) ||
       (text.includes("quad: bun not found") && text.includes('exec bun "$0" "$@"'))
     );
-  } catch {
-    return false;
-  }
-}
-
-export function isFile(path: string): boolean {
-  try {
-    return statSync(path).isFile();
   } catch {
     return false;
   }
