@@ -1,32 +1,36 @@
-/** Cleanup state shared by normal exit and the interrupt traps. */
+/** Per-run cleanup context and the INT/TERM traps bound to it. */
 
 import { unlinkSync } from "node:fs";
 
-const state = { sibling: "" };
+/**
+ * One hook invocation's cleanup state: the path of the half-written draft
+ * sibling that an interrupt must unlink. Owned by the caller, never module state.
+ */
+export type RunContext = { sibling: string };
 
-export function cleanup(): void {
-  if (state.sibling) {
-    try {
-      unlinkSync(state.sibling);
-    } catch {
-      /* best effort */
-    }
-    state.sibling = "";
+export function newRunContext(): RunContext {
+  return { sibling: "" };
+}
+
+/** Unlink the half-written draft sibling, if any; best effort. */
+export function cleanup(ctx: RunContext): void {
+  if (!ctx.sibling) return;
+  try {
+    unlinkSync(ctx.sibling);
+  } catch {
+    /* best effort */
   }
+  ctx.sibling = "";
 }
 
-export function setSibling(path: string): void {
-  state.sibling = path;
-}
-
-/** Install the INT/TERM traps. Any abort exits with the conventional status. */
-export function installSignalTraps(): void {
+/** Install the INT/TERM traps bound to this run's context. Any abort exits with the conventional status. */
+export function installSignalTraps(ctx: RunContext): void {
   process.on("SIGINT", () => {
-    cleanup();
+    cleanup(ctx);
     process.exit(130);
   });
   process.on("SIGTERM", () => {
-    cleanup();
+    cleanup(ctx);
     process.exit(143);
   });
 }

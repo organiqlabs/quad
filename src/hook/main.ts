@@ -18,7 +18,7 @@ import {
   readMessage,
   writeDraft,
 } from "./message";
-import { cleanup, installSignalTraps, setSibling } from "./signals";
+import { cleanup, installSignalTraps, newRunContext } from "./signals";
 
 const argv = process.argv.slice(2);
 const messageFile = argv[0] ?? "";
@@ -81,11 +81,12 @@ async function run(): Promise<void> {
   for (const w of warnings) warn(w);
 
   // Traps let SIGINT/SIGTERM unlink a half-written draft sibling before exit.
-  installSignalTraps();
+  const run = newRunContext();
+  installSignalTraps(run);
 
   const ctx = collectDiff(knobs);
   if (!ctx) {
-    cleanup();
+    cleanup(run);
     return;
   }
 
@@ -101,20 +102,20 @@ async function run(): Promise<void> {
   if (!parsed.msg) {
     const detail = formatErrorText(parsed.error);
     warn(`no message generated${detail ? `: ${detail}` : ""}`);
-    cleanup();
+    cleanup(run);
     return;
   }
 
   const cleaned = cleanResponse(parsed.msg);
   if (!cleaned) {
     warn("response contained only formatting noise; skipping");
-    cleanup();
+    cleanup(run);
     return;
   }
 
   const draft = postprocess(cleaned, DEFAULTS.BODY_WRAP_WIDTH);
-  const written = writeDraft(messageFile, draft.rendered, original, setSibling);
-  cleanup();
+  const written = writeDraft(messageFile, draft.rendered, original, run);
+  cleanup(run);
   if (!written.ok) warn("could not write message file; leaving it unchanged");
 }
 

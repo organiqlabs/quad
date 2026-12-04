@@ -450,20 +450,22 @@ function randomSuffix() {
   }
   return out;
 }
-function writeDraft(messagePath, rendered, original, onSibling = () => {}) {
+function writeDraft(messagePath, rendered, original, ctx) {
   const sibling = `${messagePath}.ai-commit.${randomSuffix()}`;
   try {
-    onSibling(sibling);
+    ctx.sibling = sibling;
     writeFileSync(sibling, `${rendered}
 
 ${original}`, { mode: 420 });
     chmodSync(sibling, 420);
     renameSync(sibling, messagePath);
-    return { ok: true, sibling: "" };
+    ctx.sibling = "";
+    return { ok: true };
   } catch (error) {
     try {
       unlinkSync(sibling);
     } catch {}
+    ctx.sibling = "";
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
 }
@@ -473,25 +475,24 @@ function readMessage(path) {
 
 // src/hook/signals.ts
 import { unlinkSync as unlinkSync2 } from "fs";
-var state = { sibling: "" };
-function cleanup() {
-  if (state.sibling) {
-    try {
-      unlinkSync2(state.sibling);
-    } catch {}
-    state.sibling = "";
-  }
+function newRunContext() {
+  return { sibling: "" };
 }
-function setSibling(path) {
-  state.sibling = path;
+function cleanup(ctx) {
+  if (!ctx.sibling)
+    return;
+  try {
+    unlinkSync2(ctx.sibling);
+  } catch {}
+  ctx.sibling = "";
 }
-function installSignalTraps() {
+function installSignalTraps(ctx) {
   process.on("SIGINT", () => {
-    cleanup();
+    cleanup(ctx);
     process.exit(130);
   });
   process.on("SIGTERM", () => {
-    cleanup();
+    cleanup(ctx);
     process.exit(143);
   });
 }
@@ -550,10 +551,11 @@ async function run() {
   const { knobs, warnings } = resolveKnobs(env);
   for (const w of warnings)
     warn(w);
-  installSignalTraps();
+  const run = newRunContext();
+  installSignalTraps(run);
   const ctx = collectDiff(knobs);
   if (!ctx) {
-    cleanup();
+    cleanup(run);
     return;
   }
   const prompt = buildPrompt(knobs, ctx);
@@ -568,18 +570,18 @@ async function run() {
   if (!parsed.msg) {
     const detail = formatErrorText(parsed.error);
     warn(`no message generated${detail ? `: ${detail}` : ""}`);
-    cleanup();
+    cleanup(run);
     return;
   }
   const cleaned = cleanResponse(parsed.msg);
   if (!cleaned) {
     warn("response contained only formatting noise; skipping");
-    cleanup();
+    cleanup(run);
     return;
   }
   const draft = postprocess(cleaned, DEFAULTS.BODY_WRAP_WIDTH);
-  const written = writeDraft(messageFile, draft.rendered, original, setSibling);
-  cleanup();
+  const written = writeDraft(messageFile, draft.rendered, original, run);
+  cleanup(run);
   if (!written.ok)
     warn("could not write message file; leaving it unchanged");
 }
