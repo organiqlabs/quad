@@ -1,6 +1,6 @@
 # Releasing quad
 
-A release is a **tag**, not a worktree: `install.sh` downloads `installer.js`,
+A release is a **tag**, not a worktree: `install.sh` downloads `installer.ts`,
 `prepare-commit-msg` and `checksums.txt` from the `TAG` ref on GitHub. Users need Bun 1.4+
 at commit time. There is no CI, so every check below is local
 and must be run by hand. Skipping a step ships an installer that refuses its own hook.
@@ -18,7 +18,7 @@ quoting or formatting change cannot silently break the gate; a reader that does 
 
 The installer consumes the tag at runtime: `install.sh` exports `QUAD_TAG` before exec'ing
 `src/installer/main.ts`, and `rawBase()` in `src/installer/checksum.ts` reads the same variable.
-Both keep a baked fallback for a standalone `bun installer.js --print-tag`; those literals are
+Both keep a baked fallback for a standalone `bun installer.ts --print-tag`; those literals are
 release-bearing too.
 
 The other release-bearing files are `README.md` (two GitHub URLs) and the embedded fallbacks
@@ -60,7 +60,7 @@ Confirm the reader agrees before moving on: `bash install.sh --print-tag` must p
 
 3. **Land the code changes** for the release (hook and/or installer). Rebuild the published
    artifacts first: `make build`. This bundles the TypeScript hook and installer into
-   `prepare-commit-msg` and `installer.js`. If `install.sh` changed, re-check
+   `prepare-commit-msg` and `installer.ts`. If `install.sh` changed, re-check
    `make install ARGS='--help'` — the examples must show the new tag.
 
 4. **Regenerate the published checksums.** This is mandatory after _any_ edit to

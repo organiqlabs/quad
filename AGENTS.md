@@ -49,6 +49,7 @@ Unrelated docs may quote historical versions without blocking a bump.
 - Diff excludes (case-insensitive, matched at any depth — root and nested; `*`-prefixed
   patterns apply everywhere):
   <!-- BEGIN GENERATED DENY-LIST -->
+
   - Environment files: `*.env`, `*.env.*`, `*.envrc*`.
   - Credential and config files: `*.npmrc`, `*.pypirc`, `*.netrc`, `*.git-credentials`, `*credentials*.json`, `*secrets.*`, `*.pgpass`, `*.htpasswd`, `*.docker/config.json`, `*.kube/config`, `*.aws/credentials`, `*.m2/settings.xml`, `*.dockercfg`, `*_netrc`, `*.cargo/credentials*`, `*.gem/credentials`.
   - Private keys and certificates: `*id_rsa*`, `*id_dsa*`, `*id_ecdsa*`, `*id_ed25519*`, `*.ppk`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `*.pem`, `*.key`, `*.asc`, `*.gpg`.
@@ -119,7 +120,7 @@ Unrelated docs may quote historical versions without blocking a bump.
   environment-dependent and deliberately outside `make test`. If it reports STALE, refresh
   the local copy with `install -m755 prepare-commit-msg "$(git rev-parse --git-path hooks)/prepare-commit-msg"`.
 - `make check-release` is the network release gate: it reads `TAG` via
-  `bash install.sh --print-tag`, fetches `checksums.txt`, `install.sh`, `installer.js` and
+  `bash install.sh --print-tag`, fetches `checksums.txt`, `install.sh`, `installer.ts` and
   `prepare-commit-msg` from that tag, verifies the published hashes, and performs a
   throwaway `--dir` install in a scratch repo. It requires network access and
   `curl`, `git`, `awk`, `grep`, `mktemp` and `cmp`. Run it after pushing a tag; it is

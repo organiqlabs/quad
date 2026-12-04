@@ -6,7 +6,7 @@ SHELL := /bin/bash
 
 HOOK         := prepare-commit-msg
 INSTALLER    := install.sh
-INSTALLER_JS := installer.js
+INSTALLER_TS := installer.ts
 CHECKSUMS    := checksums.txt
 VERSION_CHK  := tools/check-version.ts
 GENERATOR    := tools/generate-excludes.ts
@@ -65,7 +65,7 @@ check-parity:  ## differential and security suites (no network)
 	bun test tests/parity
 
 check-checksums:  ## published hashes match the working-tree artifacts
-	$(SHA256) $(HOOK) $(INSTALLER) $(INSTALLER_JS) | diff - $(CHECKSUMS)
+	$(SHA256) $(HOOK) $(INSTALLER) $(INSTALLER_TS) | diff - $(CHECKSUMS)
 
 INSTALLED_HOOK := $(shell git rev-parse --git-path hooks)/prepare-commit-msg
 check-installed-hook:  ## installed hook matches the published checksum
@@ -88,15 +88,15 @@ check-release: ## verify published TAG artifacts (network; required before annou
 	tmp="$$(mktemp -d)"; \
 	trap 'rm -rf "$$tmp"' EXIT; \
 	base="$(RAW_URL)/$$tag"; \
-	for f in $(CHECKSUMS) $(INSTALLER) $(HOOK) $(INSTALLER_JS); do \
+	for f in $(CHECKSUMS) $(INSTALLER) $(HOOK) $(INSTALLER_TS); do \
 	  if ! curl -fsSL --proto '=https' --tlsv1.2 -o "$$tmp/$$f" "$$base/$$f"; then \
 	    printf 'check-release: cannot fetch %s from %s\n' "$$f" "$$tag" >&2; exit 1; \
 	  fi; \
 	done; \
-	for f in $(HOOK) $(INSTALLER) $(INSTALLER_JS); do \
+	for f in $(HOOK) $(INSTALLER) $(INSTALLER_TS); do \
 	  if ! awk -v f="$$f" '$$2 == f { found = 1 } END { exit !found }' "$$tmp/$(CHECKSUMS)"; then \
 	    printf 'check-release: published %s at %s has no entry for %s\n' "$(CHECKSUMS)" "$$tag" "$$f" >&2; \
-	    printf 'check-release: the Bun rewrite publishes installer.js; publish it at the tag (bump TAG if needed) and regenerate checksums with `make checksums`\n' >&2; \
+	    printf 'check-release: the Bun rewrite publishes installer.ts; publish it at the tag (bump TAG if needed) and regenerate checksums with `make checksums`\n' >&2; \
 	    exit 1; \
 	  fi; \
 	done; \
@@ -108,9 +108,9 @@ check-release: ## verify published TAG artifacts (network; required before annou
 	    printf 'check-release: published %s reports TAG %s, not %s\n' "$(INSTALLER)" "$$pub_tag" "$$tag" >&2; exit 1; \
 	  fi; \
 	fi; \
-	if js_tag="$$(bun "$$tmp/$(INSTALLER_JS)" --print-tag 2>/dev/null)"; then \
+	if js_tag="$$(bun "$$tmp/$(INSTALLER_TS)" --print-tag 2>/dev/null)"; then \
 	  if [ "$$js_tag" != "$$tag" ]; then \
-	    printf 'check-release: published %s reports TAG %s, not %s\n' "$(INSTALLER_JS)" "$$js_tag" "$$tag" >&2; exit 1; \
+	    printf 'check-release: published %s reports TAG %s, not %s\n' "$(INSTALLER_TS)" "$$js_tag" "$$tag" >&2; exit 1; \
 	  fi; \
 	fi; \
 	mkdir -p "$$tmp/home" "$$tmp/repo"; \
@@ -128,7 +128,7 @@ check-release: ## verify published TAG artifacts (network; required before annou
 test: check-syntax check-generated check-version check-version-test check-checksums check-hook check-install check-parity  ## run every local gate
 
 checksums:  ## regenerate the published checksums
-	$(SHA256) $(HOOK) $(INSTALLER) $(INSTALLER_JS) > $(CHECKSUMS)
+	$(SHA256) $(HOOK) $(INSTALLER) $(INSTALLER_TS) > $(CHECKSUMS)
 
 install:  ## run the installer; pass ARGS="--dir PATH" etc. for narrower scopes
 	bash $(INSTALLER) $(ARGS)

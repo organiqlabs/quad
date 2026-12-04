@@ -1,7 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { looksLikeQuadHook } from "../src/installer/hooks-path";
 import { ROOT, scratchRepo } from "./helpers/repo";
@@ -42,7 +52,79 @@ async function runInstaller(
   return { code, out, err };
 }
 
+function serveBootstrap() {
+  const names = ["prepare-commit-msg", "installer.ts"];
+  const sums = names.map((name) => `${sha(join(ROOT, name))}  ${name}\n`).join("");
+  return Bun.serve({
+    port: 0,
+    fetch(req) {
+      if (req.url.endsWith("checksums.txt")) return new Response(sums);
+      for (const name of names) {
+        if (req.url.endsWith(name)) return new Response(readFileSync(join(ROOT, name)));
+      }
+      return new Response("not found", { status: 404 });
+    },
+  });
+}
+
 describe("installer", () => {
+  test("bootstrap downloads and verifies installer.ts before handing off", async () => {
+    const server = serveBootstrap();
+    const s = scratchRepo("install-bootstrap");
+    const boot = mkdtempSync(join(tmpdir(), "quad-boot-"));
+    const bin = join(boot, "bin");
+    try {
+      mkdirSync(bin, { recursive: true });
+      copyFileSync(join(ROOT, "install.sh"), join(boot, "install.sh"));
+      writeFileSync(
+        join(bin, "curl"),
+        [
+          "#!/usr/bin/env bash",
+          'out=""',
+          'url=""',
+          'prev=""',
+          'for a in "$@"; do',
+          '  [ "$prev" = "-o" ] && out="$a"',
+          '  case "$a" in http*|https*) url="$a" ;; esac',
+          '  prev="$a"',
+          "done",
+          'case "$url" in',
+          `  */checksums.txt) cp '${ROOT}/checksums.txt' "$out" ;;`,
+          `  */installer.ts) cp '${ROOT}/installer.ts' "$out" ;;`,
+          "  *) exit 22 ;;",
+          "esac",
+        ].join("\n"),
+      );
+      spawnSync("chmod", ["+x", join(bin, "curl")]);
+      const proc = Bun.spawn(["bash", join(boot, "install.sh"), "--dir", s.dir], {
+        cwd: s.dir,
+        env: {
+          ...s.env,
+          PATH: `${bin}:${s.env.PATH ?? ""}`,
+          QUAD_RAW_URL: `http://localhost:${server.port}`,
+        } as Record<string, string>,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [out, err, code] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+        proc.exited,
+      ]);
+      expect(code).toBe(0);
+      expect(err).not.toContain("checksum mismatch");
+      expect(out).toContain("quad installed");
+      const dest = join(s.dir, ".git/hooks/prepare-commit-msg");
+      expect(readFileSync(dest, "utf8")).toBe(
+        readFileSync(join(ROOT, "prepare-commit-msg"), "utf8"),
+      );
+    } finally {
+      server.stop();
+      rmSync(boot, { recursive: true, force: true });
+      s.cleanup();
+    }
+  });
+
   test("--print-tag works without Bun and before config writes", () => {
     const r = spawnSync("bash", [join(ROOT, "install.sh"), "--print-tag"], {
       cwd: ROOT,
@@ -115,7 +197,7 @@ describe("installer", () => {
       "src/installer/hooks-path.ts",
       "src/installer/main.ts",
       "src/installer/checksum.ts",
-      "installer.js",
+      "installer.ts",
     ]) {
       expect(readFileSync(join(ROOT, file), "utf8").toLowerCase()).not.toContain("hoosky");
     }

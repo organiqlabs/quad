@@ -28,7 +28,7 @@ import {
 } from "./hooks-path";
 
 // install.sh owns the release tag and exports QUAD_TAG before exec'ing this module.
-// The embedded fallback serves a standalone `bun installer.js --print-tag`; the
+// The embedded fallback serves a standalone `bun installer.ts --print-tag`; the
 // version gate verifies it matches install.sh so a bump cannot leave it stale.
 const TAG = process.env.QUAD_TAG ?? "v1.0.2";
 const ORG_REPO = "organiqlabs/quad";

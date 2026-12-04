@@ -34,16 +34,16 @@ fi
 
 TMPD="$(mktemp -d)" || { err 'mktemp -d failed'; exit 1; }
 trap 'rm -rf "$TMPD"' EXIT
-curl -fsSL --proto '=https' --tlsv1.2 -o "$TMPD/checksums.txt" "$RAW/checksums.txt" \
+curl -fsSL --proto '=https' --tlsv1.2 -o "$TMPD/checksums.txt" "$QUAD_RAW/checksums.txt" \
   || { err "could not fetch checksums.txt from the tag"; exit 1; }
-curl -fsSL --proto '=https' --tlsv1.2 -o "$TMPD/installer.js" "$RAW/installer.js" \
-  || { err "download of $RAW/installer.js failed"; exit 1; }
-want="$(awk '$2 == "installer.js" { print $1; exit }' "$TMPD/checksums.txt")"
-[ -n "$want" ] || { err 'could not find installer.js in checksums.txt; refusing to run unverified code'; exit 1; }
+curl -fsSL --proto '=https' --tlsv1.2 -o "$TMPD/installer.ts" "$QUAD_RAW/installer.ts" \
+  || { err "download of $QUAD_RAW/installer.ts failed"; exit 1; }
+want="$(awk '$2 == "installer.ts" { print $1; exit }' "$TMPD/checksums.txt")"
+[ -n "$want" ] || { err 'could not find installer.ts in checksums.txt; refusing to run unverified code'; exit 1; }
 if command -v sha256sum >/dev/null 2>&1; then
-  have="$(sha256sum "$TMPD/installer.js" | awk '{ print $1 }')"
+  have="$(sha256sum "$TMPD/installer.ts" | awk '{ print $1 }')"
 else
-  have="$(shasum -a 256 "$TMPD/installer.js" | awk '{ print $1 }')"
+  have="$(shasum -a 256 "$TMPD/installer.ts" | awk '{ print $1 }')"
 fi
-[ "$want" = "$have" ] || { err "checksum mismatch for installer.js (want $want, got $have); refusing to run"; exit 1; }
-exec bun "$TMPD/installer.js" "$@"
+[ "$want" = "$have" ] || { err "checksum mismatch for installer.ts (want $want, got $have); refusing to run"; exit 1; }
+exec bun "$TMPD/installer.ts" "$@"

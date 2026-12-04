@@ -11,7 +11,7 @@ import {
   mkdtempSync,
   renameSync,
   rmSync,
-  writeFileSync,
+  writeFileSync
 } from "fs";
 import { tmpdir } from "os";
 
@@ -19,11 +19,7 @@ import { tmpdir } from "os";
 import { createHash } from "crypto";
 import { readFileSync } from "fs";
 function rawBase(env) {
-  return (
-    env.QUAD_RAW_URL ??
-    env.QUAD_RAW ??
-    `https://raw.githubusercontent.com/organiqlabs/quad/${env.QUAD_TAG ?? "v1.0.2"}`
-  );
+  return env.QUAD_RAW_URL ?? env.QUAD_RAW ?? `https://raw.githubusercontent.com/organiqlabs/quad/${env.QUAD_TAG ?? "v1.0.2"}`;
 }
 function sha256File(path) {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
@@ -34,23 +30,24 @@ function sha256Bytes(bytes) {
 function publishedSum(text, filename) {
   for (const line of text.split(/\r?\n/)) {
     const fields = line.trim().split(/\s+/);
-    if (fields.length >= 2 && fields[1] === filename) return fields[0] ?? "";
+    if (fields.length >= 2 && fields[1] === filename)
+      return fields[0] ?? "";
   }
   return "";
 }
 async function fetchText(url) {
   const response = await fetch(url);
-  if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
+  if (!response.ok)
+    throw new Error(`HTTP ${response.status} for ${url}`);
   return response.text();
 }
 async function downloadVerified(raw, filename, expected) {
   const response = await fetch(`${raw}/${filename}`);
-  if (!response.ok) throw new Error(`download of ${raw}/${filename} failed`);
+  if (!response.ok)
+    throw new Error(`download of ${raw}/${filename} failed`);
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (sha256Bytes(bytes) !== expected) {
-    throw new Error(
-      `checksum mismatch for ${filename} (want ${expected}, got ${sha256Bytes(bytes)})`,
-    );
+    throw new Error(`checksum mismatch for ${filename} (want ${expected}, got ${sha256Bytes(bytes)})`);
   }
   return bytes;
 }
@@ -67,12 +64,14 @@ function err(message) {
 }
 function gitConfig(args) {
   const r = spawnSync("git", ["config", "--global", ...args], { encoding: "utf8" });
-  if (r.error || r.status !== 0) return "";
+  if (r.error || r.status !== 0)
+    return "";
   return r.stdout.replace(/\n+$/, "");
 }
 function git(args) {
   const r = spawnSync("git", args, { encoding: "utf8" });
-  if (r.error || r.status !== 0) return "";
+  if (r.error || r.status !== 0)
+    return "";
   return r.stdout.replace(/\n+$/, "");
 }
 function hasGitConfig(key) {
@@ -85,9 +84,7 @@ function gitOk(args) {
 }
 function requireHome(env) {
   if (!env.HOME) {
-    err(
-      "HOME is not set; cannot resolve the global git hooks directory. Set HOME, or pass --dir PATH / --all ROOT to install into specific repositories.",
-    );
+    err("HOME is not set; cannot resolve the global git hooks directory. Set HOME, or pass --dir PATH / --all ROOT to install into specific repositories.");
     return null;
   }
   return env.HOME;
@@ -97,8 +94,10 @@ function expandHooksPath(value, env) {
     const home = requireHome(env);
     return home ? `${home}/${value.slice(2)}` : null;
   }
-  if (value === "~") return requireHome(env);
-  if (value.startsWith("/")) return value;
+  if (value === "~")
+    return requireHome(env);
+  if (value.startsWith("/"))
+    return value;
   return null;
 }
 function globalHooksDir(env) {
@@ -106,18 +105,18 @@ function globalHooksDir(env) {
   if (hp) {
     const expanded = expandHooksPath(hp, env);
     if (!expanded) {
-      err(
-        `global core.hooksPath '${hp}' is relative; git resolves it relative to each repo's hook working directory, so there is no single directory quad can install into. Set an absolute path (e.g. git config --global core.hooksPath "\\$HOME/.config/git/hooks") or pass --dir/--all.`,
-      );
+      err(`global core.hooksPath '${hp}' is relative; git resolves it relative to each repo's hook working directory, so there is no single directory quad can install into. Set an absolute path (e.g. git config --global core.hooksPath "\\$HOME/.config/git/hooks") or pass --dir/--all.`);
       return null;
     }
     return expanded;
   }
   const home = requireHome(env);
-  if (!home) return null;
+  if (!home)
+    return null;
   let xdg = `${home}/.config`;
   if (env.XDG_CONFIG_HOME) {
-    if (env.XDG_CONFIG_HOME.startsWith("/")) xdg = env.XDG_CONFIG_HOME;
+    if (env.XDG_CONFIG_HOME.startsWith("/"))
+      xdg = env.XDG_CONFIG_HOME;
     else {
       err(`XDG_CONFIG_HOME='${env.XDG_CONFIG_HOME}' is relative; ignoring it`);
     }
@@ -129,20 +128,17 @@ function managedHooksDir() {
 }
 function globalPostAction(hd, phase) {
   if (phase === "install") {
-    if (hasGitConfig("core.hooksPath")) return true;
+    if (hasGitConfig("core.hooksPath"))
+      return true;
     const r = spawnSync("git", ["config", "--global", "core.hooksPath", hd], {
-      encoding: "utf8",
+      encoding: "utf8"
     });
     if (r.error || r.status !== 0) {
-      err(
-        `installed, but could not set global core.hooksPath; run: git config --global core.hooksPath '${hd}'`,
-      );
+      err(`installed, but could not set global core.hooksPath; run: git config --global core.hooksPath '${hd}'`);
       return false;
     }
     err("WARNING: global core.hooksPath makes Git ignore every repository's .git/hooks directory.");
-    err(
-      "WARNING: pre-existing repo-local hooks will stop running; use --dir PATH or --all ROOT for a narrower install.",
-    );
+    err("WARNING: pre-existing repo-local hooks will stop running; use --dir PATH or --all ROOT for a narrower install.");
     err(`set global core.hooksPath to ${hd} \u2014 quad now runs in every git repository`);
     if (!gitConfig([MANAGED_KEY, hd])) {
       err("note: could not record ownership of core.hooksPath; --uninstall will leave it in place");
@@ -153,47 +149,34 @@ function globalPostAction(hd, phase) {
   const managed = managedHooksDir();
   const expanded = cur ? expandHooksPath(cur, process.env) : "";
   if (managed && managed === hd && expanded === hd) {
-    const others = existsSync(hd)
-      ? readdirSync(hd).filter((name) => !name.startsWith(HOOK_NAME))
-      : [];
+    const others = existsSync(hd) ? readdirSync(hd).filter((name) => !name.startsWith(HOOK_NAME)) : [];
     if (others.length === 0) {
       gitConfig(["--unset", MANAGED_KEY]);
       if (gitOk(["config", "--global", "--unset", "core.hooksPath"])) {
-        err(
-          "removed the global core.hooksPath quad set \u2014 per-repo .git/hooks are active again",
-        );
+        err("removed the global core.hooksPath quad set \u2014 per-repo .git/hooks are active again");
         return true;
       }
-      err(
-        "could not unset global core.hooksPath; restore per-repo hooks with: git config --global --unset core.hooksPath",
-      );
+      err("could not unset global core.hooksPath; restore per-repo hooks with: git config --global --unset core.hooksPath");
       return false;
     }
-    err(
-      `note: global core.hooksPath still points at ${hd} (other hooks live there); restore per-repo hooks with: git config --global --unset core.hooksPath`,
-    );
+    err(`note: global core.hooksPath still points at ${hd} (other hooks live there); restore per-repo hooks with: git config --global --unset core.hooksPath`);
     return true;
   }
   if (cur && expanded === hd) {
-    err(
-      `note: global core.hooksPath still points at ${hd}; restore per-repo hooks with: git config --global --unset core.hooksPath`,
-    );
+    err(`note: global core.hooksPath still points at ${hd}; restore per-repo hooks with: git config --global --unset core.hooksPath`);
   }
   return true;
 }
 function repoHooksDir(repo) {
   const hd = git(["-C", repo, "rev-parse", "--git-path", "hooks"]);
-  if (!hd) return null;
+  if (!hd)
+    return null;
   return hd.startsWith("/") ? hd : resolve(repo, hd);
 }
 function looksLikeQuadHook(path) {
   try {
     const text = readFileSync2(path, "utf8");
-    return (
-      /^(?:#|\/\/) quad-hook-signature: managed$/m.test(text) ||
-      /^warn\(\) \{ printf 'quad: %s/m.test(text) ||
-      (text.includes("quad: bun not found") && text.includes('exec bun "$0" "$@"'))
-    );
+    return /^(?:#|\/\/) quad-hook-signature: managed$/m.test(text) || /^warn\(\) \{ printf 'quad: %s/m.test(text) || text.includes("quad: bun not found") && text.includes('exec bun "$0" "$@"');
   } catch {
     return false;
   }
@@ -231,7 +214,7 @@ Examples:
 }
 function parseArgs(argv) {
   const opts = { dirs: [], allRoot: "", global: false, uninstall: false, force: false };
-  for (let i = 0; i < argv.length; i += 1) {
+  for (let i = 0;i < argv.length; i += 1) {
     const arg = argv[i];
     switch (arg) {
       case "--dir": {
@@ -292,30 +275,32 @@ function parseArgs(argv) {
 }
 function git2(args) {
   const r = spawnSync2("git", args, { encoding: "utf8" });
-  if (r.error || r.status !== 0) return "";
+  if (r.error || r.status !== 0)
+    return "";
   return r.stdout.replace(/\n+$/, "");
 }
 function discoverRepos(opts) {
-  if (opts.dirs.length > 0) return [...new Set(opts.dirs)].sort();
-  const roots = new Set();
+  if (opts.dirs.length > 0)
+    return [...new Set(opts.dirs)].sort();
+  const roots = new Set;
   const top = git2(["-C", opts.allRoot, "rev-parse", "--show-toplevel"]);
-  if (top) roots.add(top);
+  if (top)
+    roots.add(top);
   const r = spawnSync2("find", [opts.allRoot, "-name", ".git", "-prune", "-print"], {
-    encoding: "utf8",
+    encoding: "utf8"
   });
   if (!r.error && r.status === 0) {
     for (const line of r.stdout.split(`
 `)) {
-      if (!line) continue;
+      if (!line)
+        continue;
       roots.add(line.replace(/\/\.git$/, ""));
     }
   }
-  return [...roots]
-    .filter((d) => git2(["-C", d, "rev-parse", "--git-path", "hooks"]) !== "")
-    .sort();
+  return [...roots].filter((d) => git2(["-C", d, "rev-parse", "--git-path", "hooks"]) !== "").sort();
 }
 function beforeTs() {
-  const d = new Date();
+  const d = new Date;
   const p = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}-${process.pid}`;
 }
@@ -332,8 +317,7 @@ function installOne(kind, target, opts, hookSum, downloaded) {
     if (!existsSync2(dest)) {
       if (kind === "global" && managedHooksDir() === hd) {
         globalPostAction(hd, "uninstall");
-        process.stdout
-          .write(`${label}: no hook file at ${dest}; removing the global hooksPath quad set
+        process.stdout.write(`${label}: no hook file at ${dest}; removing the global hooksPath quad set
 `);
       } else {
         process.stdout.write(`${label}: no hook installed; nothing to do
@@ -346,9 +330,7 @@ function installOne(kind, target, opts, hookSum, downloaded) {
       return false;
     }
     if (sha256File(dest) !== hookSum && !opts.force) {
-      err(
-        `${label}: ${HOOK_NAME} checksum differs from the published ${TAG} hook; refusing to uninstall without --force (--force moves the hook aside)`,
-      );
+      err(`${label}: ${HOOK_NAME} checksum differs from the published ${TAG} hook; refusing to uninstall without --force (--force moves the hook aside)`);
       return false;
     }
     try {
@@ -359,7 +341,8 @@ function installOne(kind, target, opts, hookSum, downloaded) {
     }
     process.stdout.write(`${label}: uninstalled (moved to ${HOOK_NAME}.uninstalled.${ts})
 `);
-    if (kind === "global") globalPostAction(hd, "uninstall");
+    if (kind === "global")
+      globalPostAction(hd, "uninstall");
     return true;
   }
   if (existsSync2(dest)) {
@@ -368,17 +351,14 @@ function installOne(kind, target, opts, hookSum, downloaded) {
 `);
     } else if (looksLikeQuadHook(dest)) {
       copyFileSync(dest, `${dest}.bak.${ts}`);
-      process.stdout
-        .write(`${label}: existing quad hook backed up to ${HOOK_NAME}.bak.${ts}; upgrading to ${TAG}
+      process.stdout.write(`${label}: existing quad hook backed up to ${HOOK_NAME}.bak.${ts}; upgrading to ${TAG}
 `);
     } else if (opts.force) {
       copyFileSync(dest, `${dest}.bak.${ts}`);
       process.stdout.write(`${label}: existing hook backed up to ${HOOK_NAME}.bak.${ts}
 `);
     } else {
-      err(
-        `${label}: ${HOOK_NAME} checksum differs from the published ${TAG} hook; refusing to overwrite without --force (--force backs up first)`,
-      );
+      err(`${label}: ${HOOK_NAME} checksum differs from the published ${TAG} hook; refusing to overwrite without --force (--force backs up first)`);
       return false;
     }
   }
@@ -401,13 +381,15 @@ function installOne(kind, target, opts, hookSum, downloaded) {
   }
   process.stdout.write(`${label}: quad installed (hook: ${dest})
 `);
-  if (kind === "global") return globalPostAction(hd, "install");
+  if (kind === "global")
+    return globalPostAction(hd, "install");
   return true;
 }
 async function main() {
   const argv = process.argv.slice(2);
   const opts = parseArgs(argv);
-  if (!opts) process.exit(2);
+  if (!opts)
+    process.exit(2);
   if (spawnSync2("git", ["--version"]).error) {
     err("'git' not found; install it and retry");
     process.exit(1);
@@ -440,16 +422,20 @@ async function main() {
   }
   let rc = 0;
   try {
-    if (opts.global || (opts.dirs.length === 0 && !opts.allRoot)) {
+    if (opts.global || opts.dirs.length === 0 && !opts.allRoot) {
       const gh = globalHooksDir(env);
-      if (!gh) process.exit(1);
-      if (!installOne("global", gh, opts, hookSum, downloaded)) rc = 1;
+      if (!gh)
+        process.exit(1);
+      if (!installOne("global", gh, opts, hookSum, downloaded))
+        rc = 1;
     } else {
       let found = 0;
       for (const repo of discoverRepos(opts)) {
-        if (!repo) continue;
+        if (!repo)
+          continue;
         found = 1;
-        if (!installOne("repo", repo, opts, hookSum, downloaded)) rc = 1;
+        if (!installOne("repo", repo, opts, hookSum, downloaded))
+          rc = 1;
       }
       if (found === 0) {
         err(`no git repositories found${opts.allRoot ? ` under '${opts.allRoot}'` : ""}`);
@@ -457,7 +443,8 @@ async function main() {
       }
     }
   } finally {
-    if (tmpd) rmSync(tmpd, { recursive: true, force: true });
+    if (tmpd)
+      rmSync(tmpd, { recursive: true, force: true });
   }
   if (!opts.uninstall && rc === 0) {
     process.stdout.write(`

@@ -35,7 +35,7 @@ Note: when `core.hooksPath` is set anywhere (global or repo-local), `--dir`/`--a
 into the hooks directory git resolves for those repos — possibly a shared global directory —
 not `.git/hooks`.
 Installer download overrides (test seams): `QUAD_RAW_URL` (or its legacy alias `QUAD_RAW`)
-replaces the base URL from which `install.sh` fetches `checksums.txt` and `installer.js`;
+replaces the base URL from which `install.sh` fetches `checksums.txt` and `installer.ts`;
 `QUAD_TAG` replaces the tag in the default base when the bundled installer runs directly.
 `install.sh` exports `QUAD_TAG` and `QUAD_RAW` itself, so setting those by hand does not
 change a bootstrap-driven install. **Warning:** these variables choose the source of the
@@ -99,14 +99,14 @@ The draft is post-processed once: trailing dangling connector words (e.g. a resp
 "and the") are dropped, and the body is re-wrapped to 82 columns while the subject line is left
 as the model wrote it.
 
-| Variable                  | Default                 | Meaning                                            |
-| ------------------------- | ----------------------- | -------------------------------------------------- |
-| `GEMINI_API_KEY`          | —                       | Required. Sent in the request header, never argv   |
-| `GEMINI_MODEL`            | `gemini-3.5-flash-lite` | Model ID                                           |
-| `GEMINI_MAX_INPUT_TOKENS` | `8000`                  | Input token budget; derives the diff cap           |
-| `GEMINI_MAX_DIFF_CHARS`   | (derived: `18000`)      | Manual cap override; may only narrow the budget    |
-| `GEMINI_TIMEOUT`          | `20`                    | Seconds before the request gives up                |
-| `GEMINI_DETAIL_LEVEL`     | `minimal`               | Detail tier: `minimal` \| `standard` \| `detailed` |
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | — | Required. Sent in the request header, never argv |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Model ID |
+| `GEMINI_MAX_INPUT_TOKENS` | `8000` | Input token budget; derives the diff cap |
+| `GEMINI_MAX_DIFF_CHARS` | (derived: `18000`) | Manual cap override; may only narrow the budget |
+| `GEMINI_TIMEOUT` | `20` | Seconds before the request gives up |
+| `GEMINI_DETAIL_LEVEL` | `minimal` | Detail tier: `minimal` \| `standard` \| `detailed` |
 
 Knob fallbacks: values that are non-numeric, zero-style (e.g. `00`), or oversized fall back to the
 default (`>9`-digit token budget, `>15`-digit diff, `>2`-digit timeout). An invalid

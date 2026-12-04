@@ -4,7 +4,7 @@ import { chmodSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "..");
-const out = join(root, "installer.js");
+const out = join(root, "installer.ts");
 const r = spawnSync(
   "bun",
   ["build", join(root, "src/installer/main.ts"), "--target", "bun", "--outfile", out],
