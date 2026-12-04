@@ -109,23 +109,22 @@ function globalHooksDir(env) {
 function managedHooksDir() {
   return gitConfig([MANAGED_KEY]);
 }
-function globalPostAction(hd, phase) {
-  if (phase === "install") {
-    if (runGit(["config", "--global", "core.hooksPath"]).ok)
-      return true;
-    const r = runGit(["config", "--global", "core.hooksPath", hd]);
-    if (!r.ok) {
-      err(`installed, but could not set global core.hooksPath; run: git config --global core.hooksPath '${hd}'`);
-      return false;
-    }
-    err("WARNING: global core.hooksPath makes Git ignore every repository's .git/hooks directory.");
-    err("WARNING: pre-existing repo-local hooks will stop running; use --dir PATH or --all ROOT for a narrower install.");
-    err(`set global core.hooksPath to ${hd} \u2014 quad now runs in every git repository`);
-    if (!gitConfig([MANAGED_KEY, hd])) {
-      err("note: could not record ownership of core.hooksPath; --uninstall will leave it in place");
-    }
+function claimGlobalHooksPath(hd) {
+  if (runGit(["config", "--global", "core.hooksPath"]).ok)
     return true;
+  if (!runGit(["config", "--global", "core.hooksPath", hd]).ok) {
+    err(`installed, but could not set global core.hooksPath; run: git config --global core.hooksPath '${hd}'`);
+    return false;
   }
+  err("WARNING: global core.hooksPath makes Git ignore every repository's .git/hooks directory.");
+  err("WARNING: pre-existing repo-local hooks will stop running; use --dir PATH or --all ROOT for a narrower install.");
+  err(`set global core.hooksPath to ${hd} \u2014 quad now runs in every git repository`);
+  if (!runGit(["config", "--global", MANAGED_KEY, hd]).ok) {
+    err("note: could not record ownership of core.hooksPath; --uninstall will leave it in place");
+  }
+  return true;
+}
+function releaseGlobalHooksPath(hd) {
   const cur = gitConfig(["core.hooksPath"]);
   const managed = managedHooksDir();
   const expanded = cur ? expandHooksPath(cur, process.env) : "";
@@ -279,7 +278,7 @@ function beforeTs() {
   const p = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}-${process.pid}`;
 }
-function installOne(kind, target, opts, hookSum, downloaded) {
+function uninstallOne(kind, target, hookSum, force) {
   const hd = kind === "global" ? target : repoHooksDir(target);
   if (!hd) {
     err(`${target}: not a git repository; skipping`);
@@ -288,47 +287,55 @@ function installOne(kind, target, opts, hookSum, downloaded) {
   const label = kind === "global" ? "global" : target;
   const dest = `${hd}/${HOOK_NAME}`;
   const ts = beforeTs();
-  if (opts.uninstall) {
-    if (!existsSync2(dest)) {
-      if (kind === "global" && managedHooksDir() === hd) {
-        globalPostAction(hd, "uninstall");
-        process.stdout.write(`${label}: no hook file at ${dest}; removing the global hooksPath quad set
+  if (!existsSync2(dest)) {
+    if (kind === "global" && managedHooksDir() === hd) {
+      releaseGlobalHooksPath(hd);
+      process.stdout.write(`${label}: no hook file at ${dest}; removing the global hooksPath quad set
 `);
-      } else {
-        process.stdout.write(`${label}: no hook installed; nothing to do
+    } else {
+      process.stdout.write(`${label}: no hook installed; nothing to do
 `);
-      }
-      return true;
     }
-    if (!hookSum) {
-      err(`${label}: could not fetch checksums.txt; refusing to uninstall without --force`);
-      return false;
-    }
-    if (sha256File(dest) !== hookSum && !opts.force) {
-      err(`${label}: ${HOOK_NAME} checksum differs from the published ${TAG} hook; refusing to uninstall without --force (--force moves the hook aside)`);
-      return false;
-    }
-    try {
-      renameSync(dest, `${dest}.uninstalled.${ts}`);
-    } catch {
-      err(`${label}: could not move ${dest} aside; hook left in place`);
-      return false;
-    }
-    process.stdout.write(`${label}: uninstalled (moved to ${HOOK_NAME}.uninstalled.${ts})
-`);
-    if (kind === "global")
-      globalPostAction(hd, "uninstall");
     return true;
   }
+  if (!hookSum) {
+    err(`${label}: could not fetch checksums.txt; refusing to uninstall without --force`);
+    return false;
+  }
+  if (sha256File(dest) !== hookSum && !force) {
+    err(`${label}: ${HOOK_NAME} checksum differs from the published ${TAG} hook; refusing to uninstall without --force (--force moves the hook aside)`);
+    return false;
+  }
+  try {
+    renameSync(dest, `${dest}.uninstalled.${ts}`);
+  } catch {
+    err(`${label}: could not move ${dest} aside; hook left in place`);
+    return false;
+  }
+  process.stdout.write(`${label}: uninstalled (moved to ${HOOK_NAME}.uninstalled.${ts})
+`);
+  if (kind === "global")
+    return releaseGlobalHooksPath(hd);
+  return true;
+}
+function installOne(kind, target, hookSum, force, downloaded) {
+  const hd = kind === "global" ? target : repoHooksDir(target);
+  if (!hd) {
+    err(`${target}: not a git repository; skipping`);
+    return false;
+  }
+  const label = kind === "global" ? "global" : target;
+  const dest = `${hd}/${HOOK_NAME}`;
+  const ts = beforeTs();
   if (existsSync2(dest)) {
-    if (sha256File(dest) === hookSum && !opts.force) {
+    if (sha256File(dest) === hookSum && !force) {
       process.stdout.write(`${label}: already at ${TAG}; refreshing anyway
 `);
     } else if (looksLikeQuadHook(dest)) {
       copyFileSync(dest, `${dest}.bak.${ts}`);
       process.stdout.write(`${label}: existing quad hook backed up to ${HOOK_NAME}.bak.${ts}; upgrading to ${TAG}
 `);
-    } else if (opts.force) {
+    } else if (force) {
       copyFileSync(dest, `${dest}.bak.${ts}`);
       process.stdout.write(`${label}: existing hook backed up to ${HOOK_NAME}.bak.${ts}
 `);
@@ -357,7 +364,7 @@ function installOne(kind, target, opts, hookSum, downloaded) {
   process.stdout.write(`${label}: quad installed (hook: ${dest})
 `);
   if (kind === "global")
-    return globalPostAction(hd, "install");
+    return claimGlobalHooksPath(hd);
   return true;
 }
 async function main() {
@@ -389,20 +396,23 @@ async function main() {
     }
   }
   let rc = 0;
+  const applyOne = (kind, target) => {
+    const ok = opts.uninstall ? uninstallOne(kind, target, hookSum, opts.force) : installOne(kind, target, hookSum, opts.force, downloaded);
+    if (!ok)
+      rc = 1;
+  };
   if (opts.global || opts.dirs.length === 0 && !opts.allRoot) {
     const gh = globalHooksDir(env);
     if (!gh)
       process.exit(1);
-    if (!installOne("global", gh, opts, hookSum, downloaded))
-      rc = 1;
+    applyOne("global", gh);
   } else {
     let found = 0;
     for (const repo of discoverRepos(opts)) {
       if (!repo)
         continue;
       found = 1;
-      if (!installOne("repo", repo, opts, hookSum, downloaded))
-        rc = 1;
+      applyOne("repo", repo);
     }
     if (found === 0) {
       err(`no git repositories found${opts.allRoot ? ` under '${opts.allRoot}'` : ""}`);

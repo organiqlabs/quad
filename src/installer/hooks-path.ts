@@ -65,28 +65,28 @@ export function managedHooksDir(): string {
   return gitConfig([MANAGED_KEY]);
 }
 
-/** Print warnings for the global hooksPath change; restore it only when quad set it. */
-export function globalPostAction(hd: string, phase: "install" | "uninstall"): boolean {
-  if (phase === "install") {
-    if (runGit(["config", "--global", "core.hooksPath"]).ok) return true;
-    const r = runGit(["config", "--global", "core.hooksPath", hd]);
-    if (!r.ok) {
-      err(
-        `installed, but could not set global core.hooksPath; run: git config --global core.hooksPath '${hd}'`,
-      );
-      return false;
-    }
-    err("WARNING: global core.hooksPath makes Git ignore every repository's .git/hooks directory.");
+/** Install side: claim the global hooksPath when unset, record ownership, and warn loudly. */
+export function claimGlobalHooksPath(hd: string): boolean {
+  if (runGit(["config", "--global", "core.hooksPath"]).ok) return true;
+  if (!runGit(["config", "--global", "core.hooksPath", hd]).ok) {
     err(
-      "WARNING: pre-existing repo-local hooks will stop running; use --dir PATH or --all ROOT for a narrower install.",
+      `installed, but could not set global core.hooksPath; run: git config --global core.hooksPath '${hd}'`,
     );
-    err(`set global core.hooksPath to ${hd} — quad now runs in every git repository`);
-    if (!gitConfig([MANAGED_KEY, hd])) {
-      err("note: could not record ownership of core.hooksPath; --uninstall will leave it in place");
-    }
-    return true;
+    return false;
   }
+  err("WARNING: global core.hooksPath makes Git ignore every repository's .git/hooks directory.");
+  err(
+    "WARNING: pre-existing repo-local hooks will stop running; use --dir PATH or --all ROOT for a narrower install.",
+  );
+  err(`set global core.hooksPath to ${hd} — quad now runs in every git repository`);
+  if (!runGit(["config", "--global", MANAGED_KEY, hd]).ok) {
+    err("note: could not record ownership of core.hooksPath; --uninstall will leave it in place");
+  }
+  return true;
+}
 
+/** Uninstall side: restore per-repo hooks only when quad set the path and owns it. */
+export function releaseGlobalHooksPath(hd: string): boolean {
   const cur = gitConfig(["core.hooksPath"]);
   const managed = managedHooksDir();
   const expanded = cur ? expandHooksPath(cur, process.env) : "";

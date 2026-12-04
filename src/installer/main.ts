@@ -9,12 +9,13 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, renameSync, writeFileSy
 
 import { downloadVerified, fetchText, publishedSum, rawBase, sha256File } from "./checksum";
 import {
+  claimGlobalHooksPath,
   err,
   globalHooksDir,
-  globalPostAction,
   HOOK_NAME,
   looksLikeQuadHook,
   managedHooksDir,
+  releaseGlobalHooksPath,
   repoHooksDir,
 } from "./hooks-path";
 
@@ -146,11 +147,58 @@ function beforeTs(): string {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}-${process.pid}`;
 }
 
+function uninstallOne(
+  kind: "global" | "repo",
+  target: string,
+  hookSum: string,
+  force: boolean,
+): boolean {
+  const hd = kind === "global" ? target : repoHooksDir(target);
+  if (!hd) {
+    err(`${target}: not a git repository; skipping`);
+    return false;
+  }
+  const label = kind === "global" ? "global" : target;
+  const dest = `${hd}/${HOOK_NAME}`;
+  const ts = beforeTs();
+
+  if (!existsSync(dest)) {
+    if (kind === "global" && managedHooksDir() === hd) {
+      releaseGlobalHooksPath(hd);
+      process.stdout.write(
+        `${label}: no hook file at ${dest}; removing the global hooksPath quad set\n`,
+      );
+    } else {
+      process.stdout.write(`${label}: no hook installed; nothing to do\n`);
+    }
+    return true;
+  }
+  if (!hookSum) {
+    err(`${label}: could not fetch checksums.txt; refusing to uninstall without --force`);
+    return false;
+  }
+  if (sha256File(dest) !== hookSum && !force) {
+    err(
+      `${label}: ${HOOK_NAME} checksum differs from the published ${TAG} hook; refusing to uninstall without --force (--force moves the hook aside)`,
+    );
+    return false;
+  }
+  try {
+    renameSync(dest, `${dest}.uninstalled.${ts}`);
+  } catch {
+    err(`${label}: could not move ${dest} aside; hook left in place`);
+    return false;
+  }
+  process.stdout.write(`${label}: uninstalled (moved to ${HOOK_NAME}.uninstalled.${ts})\n`);
+  if (kind === "global") return releaseGlobalHooksPath(hd);
+  return true;
+}
+
 function installOne(
   kind: "global" | "repo",
   target: string,
-  opts: Options,
   hookSum: string,
+  force: boolean,
   downloaded: Uint8Array | null,
 ): boolean {
   const hd = kind === "global" ? target : repoHooksDir(target);
@@ -162,48 +210,15 @@ function installOne(
   const dest = `${hd}/${HOOK_NAME}`;
   const ts = beforeTs();
 
-  if (opts.uninstall) {
-    if (!existsSync(dest)) {
-      if (kind === "global" && managedHooksDir() === hd) {
-        globalPostAction(hd, "uninstall");
-        process.stdout.write(
-          `${label}: no hook file at ${dest}; removing the global hooksPath quad set\n`,
-        );
-      } else {
-        process.stdout.write(`${label}: no hook installed; nothing to do\n`);
-      }
-      return true;
-    }
-    if (!hookSum) {
-      err(`${label}: could not fetch checksums.txt; refusing to uninstall without --force`);
-      return false;
-    }
-    if (sha256File(dest) !== hookSum && !opts.force) {
-      err(
-        `${label}: ${HOOK_NAME} checksum differs from the published ${TAG} hook; refusing to uninstall without --force (--force moves the hook aside)`,
-      );
-      return false;
-    }
-    try {
-      renameSync(dest, `${dest}.uninstalled.${ts}`);
-    } catch {
-      err(`${label}: could not move ${dest} aside; hook left in place`);
-      return false;
-    }
-    process.stdout.write(`${label}: uninstalled (moved to ${HOOK_NAME}.uninstalled.${ts})\n`);
-    if (kind === "global") globalPostAction(hd, "uninstall");
-    return true;
-  }
-
   if (existsSync(dest)) {
-    if (sha256File(dest) === hookSum && !opts.force) {
+    if (sha256File(dest) === hookSum && !force) {
       process.stdout.write(`${label}: already at ${TAG}; refreshing anyway\n`);
     } else if (looksLikeQuadHook(dest)) {
       copyFileSync(dest, `${dest}.bak.${ts}`);
       process.stdout.write(
         `${label}: existing quad hook backed up to ${HOOK_NAME}.bak.${ts}; upgrading to ${TAG}\n`,
       );
-    } else if (opts.force) {
+    } else if (force) {
       copyFileSync(dest, `${dest}.bak.${ts}`);
       process.stdout.write(`${label}: existing hook backed up to ${HOOK_NAME}.bak.${ts}\n`);
     } else {
@@ -232,7 +247,7 @@ function installOne(
     return false;
   }
   process.stdout.write(`${label}: quad installed (hook: ${dest})\n`);
-  if (kind === "global") return globalPostAction(hd, "install");
+  if (kind === "global") return claimGlobalHooksPath(hd);
   return true;
 }
 
@@ -270,16 +285,22 @@ async function main(): Promise<void> {
   }
 
   let rc = 0;
+  const applyOne = (kind: "global" | "repo", target: string): void => {
+    const ok = opts.uninstall
+      ? uninstallOne(kind, target, hookSum, opts.force)
+      : installOne(kind, target, hookSum, opts.force, downloaded);
+    if (!ok) rc = 1;
+  };
   if (opts.global || (opts.dirs.length === 0 && !opts.allRoot)) {
     const gh = globalHooksDir(env);
     if (!gh) process.exit(1);
-    if (!installOne("global", gh, opts, hookSum, downloaded)) rc = 1;
+    applyOne("global", gh);
   } else {
     let found = 0;
     for (const repo of discoverRepos(opts)) {
       if (!repo) continue;
       found = 1;
-      if (!installOne("repo", repo, opts, hookSum, downloaded)) rc = 1;
+      applyOne("repo", repo);
     }
     if (found === 0) {
       err(`no git repositories found${opts.allRoot ? ` under '${opts.allRoot}'` : ""}`);
