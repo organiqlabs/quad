@@ -71,7 +71,7 @@ describe("installer", () => {
     }
   });
 
-  test("recognises the published bundle and the historical shell forms", () => {
+  test("recognises the published bundle and the quad shell form, not hoosky", () => {
     expect(looksLikeQuadHook(join(ROOT, "prepare-commit-msg"))).toBe(true);
     const s = scratchRepo("install-ownership");
     try {
@@ -81,8 +81,43 @@ describe("installer", () => {
       const foreign = join(s.dir, "foreign-hook");
       writeFileSync(foreign, "#!/bin/sh\necho foreign\n");
       expect(looksLikeQuadHook(foreign)).toBe(false);
+      const hoosky = join(s.dir, "hoosky-hook");
+      writeFileSync(hoosky, "#!/bin/sh\nwarn() { printf 'hoosky: %s\\n' \"$*\"; }\n");
+      expect(looksLikeQuadHook(hoosky)).toBe(false);
     } finally {
       s.cleanup();
+    }
+  });
+
+  test("the legacy hoosky ownership key is ignored", () => {
+    const s = scratchRepo("install-hoosky-key");
+    try {
+      spawnSync("git", ["config", "--global", "hoosky.hooksPathManaged", "/tmp/legacy"], {
+        env: s.env as Record<string, string>,
+      });
+      const r = spawnSync(
+        "bun",
+        [
+          "-e",
+          'import { managedHooksDir } from "./src/installer/hooks-path.ts"; process.stdout.write(managedHooksDir())',
+        ],
+        { cwd: ROOT, env: s.env as Record<string, string>, encoding: "utf8" },
+      );
+      expect(r.status).toBe(0);
+      expect(r.stdout).toBe("");
+    } finally {
+      s.cleanup();
+    }
+  });
+
+  test("live installer sources carry no hoosky legacy references", () => {
+    for (const file of [
+      "src/installer/hooks-path.ts",
+      "src/installer/main.ts",
+      "src/installer/checksum.ts",
+      "installer.js",
+    ]) {
+      expect(readFileSync(join(ROOT, file), "utf8").toLowerCase()).not.toContain("hoosky");
     }
   });
 

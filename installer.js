@@ -61,7 +61,6 @@ import { existsSync, readdirSync, readFileSync as readFileSync2, statSync } from
 import { resolve } from "path";
 var HOOK_NAME = "prepare-commit-msg";
 var MANAGED_KEY = "quad.hooksPathManaged";
-var LEGACY_MANAGED_KEY = "hoosky.hooksPathManaged";
 function err(message) {
   process.stderr.write(`quad-install: ${message}
 `);
@@ -126,7 +125,7 @@ function globalHooksDir(env) {
   return `${xdg}/git/hooks`;
 }
 function managedHooksDir() {
-  return gitConfig([MANAGED_KEY]) || gitConfig([LEGACY_MANAGED_KEY]);
+  return gitConfig([MANAGED_KEY]);
 }
 function globalPostAction(hd, phase) {
   if (phase === "install") {
@@ -158,7 +157,6 @@ function globalPostAction(hd, phase) {
       ? readdirSync(hd).filter((name) => !name.startsWith(HOOK_NAME))
       : [];
     if (others.length === 0) {
-      gitConfig(["--unset", LEGACY_MANAGED_KEY]);
       gitConfig(["--unset", MANAGED_KEY]);
       if (gitOk(["config", "--global", "--unset", "core.hooksPath"])) {
         err(
@@ -194,7 +192,6 @@ function looksLikeQuadHook(path) {
     return (
       /^(?:#|\/\/) quad-hook-signature: managed$/m.test(text) ||
       /^warn\(\) \{ printf 'quad: %s/m.test(text) ||
-      /^warn\(\) \{ printf 'hoosky: %s/m.test(text) ||
       (text.includes("quad: bun not found") && text.includes('exec bun "$0" "$@"'))
     );
   } catch {

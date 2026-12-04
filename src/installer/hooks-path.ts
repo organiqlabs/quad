@@ -6,7 +6,6 @@ import { resolve } from "node:path";
 
 export const HOOK_NAME = "prepare-commit-msg";
 export const MANAGED_KEY = "quad.hooksPathManaged";
-export const LEGACY_MANAGED_KEY = "hoosky.hooksPathManaged";
 
 export function err(message: string): void {
   process.stderr.write(`quad-install: ${message}\n`);
@@ -80,7 +79,7 @@ export function globalHooksDir(env: NodeJS.ProcessEnv): string | null {
 }
 
 export function managedHooksDir(): string {
-  return gitConfig([MANAGED_KEY]) || gitConfig([LEGACY_MANAGED_KEY]);
+  return gitConfig([MANAGED_KEY]);
 }
 
 /** Print warnings for the global hooksPath change; restore it only when quad set it. */
@@ -115,7 +114,6 @@ export function globalPostAction(hd: string, phase: "install" | "uninstall"): bo
       ? readdirSync(hd).filter((name) => !name.startsWith(HOOK_NAME))
       : [];
     if (others.length === 0) {
-      gitConfig(["--unset", LEGACY_MANAGED_KEY]);
       gitConfig(["--unset", MANAGED_KEY]);
       if (gitOk(["config", "--global", "--unset", "core.hooksPath"])) {
         err("removed the global core.hooksPath quad set — per-repo .git/hooks are active again");
@@ -148,9 +146,8 @@ export function repoHooksDir(repo: string): string | null {
 /**
  * Ownership check, not a version check: the published Bun bundle carries a JS-safe
  * marker, older bundles predate it but still carry the distinctive preamble, and the
- * original shell hooks carried a warning prefix. Recognising all three lets a bumped
- * installer upgrade or uninstall its own hook without --force while still refusing a
- * foreign one.
+ * original quad shell hook carried a warning prefix. Recognising these lets a bumped
+ * installer upgrade or uninstall its own hook without --force while refusing a foreign one.
  */
 export function looksLikeQuadHook(path: string): boolean {
   try {
@@ -158,7 +155,6 @@ export function looksLikeQuadHook(path: string): boolean {
     return (
       /^(?:#|\/\/) quad-hook-signature: managed$/m.test(text) ||
       /^warn\(\) \{ printf 'quad: %s/m.test(text) ||
-      /^warn\(\) \{ printf 'hoosky: %s/m.test(text) ||
       (text.includes("quad: bun not found") && text.includes('exec bun "$0" "$@"'))
     );
   } catch {
