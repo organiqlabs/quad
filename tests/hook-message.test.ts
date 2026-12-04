@@ -58,6 +58,23 @@ describe("message handling and post-processing", () => {
     }
   });
 
+  test("an unwritable message directory warns without blocking", async () => {
+    // chmod cannot block root, so the guard is untestable there (as in the shell suite).
+    if (typeof process.getuid === "function" && process.getuid() === 0) return;
+    const s = scratchRepo("message-readonly-dir");
+    const dir = join(s.dir, ".git");
+    try {
+      const msg = messageFile(s);
+      expect(spawnSync("chmod", ["555", dir]).status).toBe(0);
+      const r = await runHook(s, [msg], { GEMINI_API_KEY: "k" });
+      expect(r.code).toBe(0);
+      expect(r.stderr).toContain("not writable");
+    } finally {
+      spawnSync("chmod", ["755", dir]);
+      s.cleanup();
+    }
+  });
+
   test("a formatted response is written above the comment block", async () => {
     const stub = stubApi({
       candidates: [
