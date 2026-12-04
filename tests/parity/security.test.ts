@@ -55,4 +55,17 @@ describe("security invariants", () => {
       s.cleanup();
     }
   });
+
+  test("endpoint overrides are documented with an explicit warning", () => {
+    const readme = readFileSync(join(root, "README.md"), "utf8");
+    for (const name of ["GEMINI_API_URL", "QUAD_RAW_URL", "QUAD_RAW", "QUAD_TAG"]) {
+      expect(readme).toContain(name);
+    }
+    expect(readme).toContain("test seams, not production settings");
+    expect(readme).toContain("**Warning:** these variables choose the source");
+    const knobBlock = readme
+      .split("<!-- BEGIN GENERATED KNOBS -->")[1]!
+      .split("<!-- END GENERATED KNOBS -->")[0]!;
+    expect(knobBlock).not.toContain("GEMINI_API_URL");
+  });
 });

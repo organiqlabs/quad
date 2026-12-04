@@ -34,6 +34,15 @@ to parse the assignment out of this script. `tools/check-version.ts` and `tests/
 Note: when `core.hooksPath` is set anywhere (global or repo-local), `--dir`/`--all` install
 into the hooks directory git resolves for those repos — possibly a shared global directory —
 not `.git/hooks`.
+Installer download overrides (test seams): `QUAD_RAW_URL` (or its legacy alias `QUAD_RAW`)
+replaces the base URL from which `install.sh` fetches `checksums.txt` and `installer.js`;
+`QUAD_TAG` replaces the tag in the default base when the bundled installer runs directly.
+`install.sh` exports `QUAD_TAG` and `QUAD_RAW` itself, so setting those by hand does not
+change a bootstrap-driven install. **Warning:** these variables choose the source of the
+checksums and of the executable the installer verifies and runs. They exist for the offline
+installer test suite; do not set them in production, because a redirected base can install
+code you did not audit.
+
 Then verify:
 
 ```sh
@@ -118,6 +127,15 @@ mid-line, the raw slice is used and the truncation note says so; the note also n
 budget that caused the cut. API responses over 10 MiB are refused by the transport.
 
 <!-- END GENERATED KNOBS -->
+
+### Endpoint overrides (test seams, not production settings)
+
+`GEMINI_API_URL` replaces the Gemini endpoint used by the hook. **Warning:** the full staged
+diff is sent to that URL and `GEMINI_API_KEY` is still attached in the `x-goog-api-key`
+header. It exists so the local test suite can point the hook at a stub server. Do not set it
+in a real commit environment and never point it at an endpoint you do not control. It is not
+part of the generated knob table above; the public endpoint is
+`https://generativelanguage.googleapis.com/v1beta/models/<model>:generateContent`.
 
 Staged secret/credential material is excluded from the diff sent to the API, matched
 at any depth (root and nested), case-insensitively. The generated deny-list is:

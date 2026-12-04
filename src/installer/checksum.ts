@@ -3,7 +3,10 @@
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 
-/** RAW base, overridable for the offline test harness. */
+/**
+ * RAW base. Test seam only, documented in README under installer download overrides:
+ * a redirected base supplies both the checksums and the executable they verify.
+ */
 export function rawBase(env: NodeJS.ProcessEnv): string {
   return (
     env.QUAD_RAW_URL ??

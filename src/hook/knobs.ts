@@ -103,8 +103,8 @@ export function resolveKnobs(env: NodeJS.ProcessEnv): KnobResult {
   }
 
   const baseUrl = "https://generativelanguage.googleapis.com/v1beta/models";
-  // Test seam only: an explicit override keeps the transport unit-testable without
-  // changing the documented public interface.
+  // Test seam only, documented in README under "Endpoint overrides". A redirected URL
+  // receives the full staged diff and the API key header; never set it in production.
   const apiUrl = env.GEMINI_API_URL ?? `${baseUrl}/${model}:generateContent`;
 
   return {
