@@ -257,10 +257,9 @@ function emitLines(lines) {
 // src/hook/response.ts
 var MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 async function callApi(call) {
-  const doFetch = call.fetchImpl ?? globalThis.fetch;
   let response;
   try {
-    response = await doFetch(call.url, {
+    response = await globalThis.fetch(call.url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

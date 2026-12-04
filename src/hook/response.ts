@@ -11,15 +11,13 @@ export type ApiCall = {
   apiKey: string;
   body: string;
   timeout: number;
-  fetchImpl?: typeof fetch;
 };
 
 /** Call the API. The key travels in a header object, never in process arguments. */
 export async function callApi(call: ApiCall): Promise<TransportResult> {
-  const doFetch = call.fetchImpl ?? globalThis.fetch;
   let response: Response;
   try {
-    response = await doFetch(call.url, {
+    response = await globalThis.fetch(call.url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
