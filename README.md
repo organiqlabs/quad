@@ -90,7 +90,7 @@ SKIP_AI_COMMIT=1 git commit # bypass entirely
 
 Set `GEMINI_API_KEY` first. On the warning paths — e.g. a missing tool, an unreadable or
 fifo message file, an unparseable or oversized API response, an unwritable message directory,
-a backend tool failure (mktemp/jq/mv), an unsafe or unset key — the hook prints a one-line
+a git failure, an unsafe or unset key — the hook prints a one-line
 reason to stderr and exits 0 without modifying your message. On `SKIP_AI_COMMIT=1`, `-m`/merge/squash/amend, a message file that already has content, or an empty staged diff it exits 0 silently. Either way, the commit behaves exactly as if the hook weren't installed.
 
 <!-- BEGIN GENERATED KNOBS -->

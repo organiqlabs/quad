@@ -31,7 +31,8 @@ Unrelated docs may quote historical versions without blocking a bump.
 - Not the pre-commit framework (pre-commit.com): no `.pre-commit-config.yaml`, no Python
   dep, no pip. Don't look for framework config here.
 - Not the same as `../hooks/` (sibling Bun/TypeScript project, organiqbit-hooks, with
-  consent/audit/TOML config). This file is self-contained bash; don't port code between them.
+  consent/audit/TOML config). This file is a self-contained POSIX sh preamble plus a
+  bundled TypeScript bundle run by Bun; don't port code between them.
 
 ## Behavior contract (preserve when editing)
 
