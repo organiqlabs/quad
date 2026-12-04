@@ -24,10 +24,6 @@ function referenceRun(repo: string, msg: string, bodyOut: string) {
   const bin = join(repo, "stubbin");
   mkdirSync(bin, { recursive: true });
   const curl = join(bin, "curl");
-  writeFileSync(
-    curl,
-    `#!/usr/bin/env bash\nfor a in "$@"; do :; done\ncp "$3" "${bodyOut}" 2>/dev/null || true\ncat <<'JSON'\n${JSON.stringify(RESPONSE)}\nJSON\n`,
-  );
   // The reference passes -d @file; capture whichever argument ends in body.json.
   writeFileSync(
     curl,
