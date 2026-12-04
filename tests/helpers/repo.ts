@@ -50,6 +50,11 @@ export function scratchRepo(label = "quad-test"): Scratch {
   };
 }
 
+/** Run a git command in the scratch repo; throws on failure. */
+export function gitCmd(s: Scratch, args: string[]): void {
+  git(s.dir, args, s.env);
+}
+
 export function stage(s: Scratch, path: string, content: string): void {
   const target = join(s.dir, path);
   const parent = target.slice(0, target.lastIndexOf("/"));

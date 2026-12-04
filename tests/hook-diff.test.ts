@@ -5,7 +5,7 @@ import { EXCLUDES } from "../src/hook/excludes";
 import { isExcluded, parseRegistry } from "../src/shared/registry";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { scratchRepo, stage } from "./helpers/repo";
+import { gitCmd, scratchRepo, stage } from "./helpers/repo";
 
 const root = resolve(import.meta.dir, "..");
 
@@ -49,11 +49,12 @@ describe("diff collection", () => {
   });
 
   test("detached HEAD renders a short SHA instead of a bare Branch line", () => {
-    const s = scratchRepo("diff-branch");
+    const s = scratchRepo("diff-detached");
     try {
       stage(s, "a.txt", "x\n");
+      gitCmd(s, ["checkout", "--detach", "-q"]);
       const ctx = collectDiff(resolveKnobs({}).knobs, s.dir);
-      expect(ctx!.branch).toBeTruthy();
+      expect(ctx!.branch).toMatch(/^detached at [0-9a-f]{7,40}$/);
     } finally {
       s.cleanup();
     }
