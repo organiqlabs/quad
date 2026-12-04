@@ -5,17 +5,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { runGit } from "../shared/git";
-import {
-  chmodSync,
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 
 import { downloadVerified, fetchText, publishedSum, rawBase, sha256File } from "./checksum";
 import {
@@ -266,14 +256,7 @@ async function main(): Promise<void> {
   }
 
   let downloaded: Uint8Array | null = null;
-  let tmpd = "";
   if (!opts.uninstall) {
-    try {
-      tmpd = mkdtempSync(`${tmpdir()}/quad-install-`);
-    } catch {
-      err("mktemp -d failed");
-      process.exit(1);
-    }
     try {
       if (!hookSum) {
         err("could not fetch checksums.txt from the tag; refusing to install unverified code");
@@ -287,25 +270,21 @@ async function main(): Promise<void> {
   }
 
   let rc = 0;
-  try {
-    if (opts.global || (opts.dirs.length === 0 && !opts.allRoot)) {
-      const gh = globalHooksDir(env);
-      if (!gh) process.exit(1);
-      if (!installOne("global", gh, opts, hookSum, downloaded)) rc = 1;
-    } else {
-      let found = 0;
-      for (const repo of discoverRepos(opts)) {
-        if (!repo) continue;
-        found = 1;
-        if (!installOne("repo", repo, opts, hookSum, downloaded)) rc = 1;
-      }
-      if (found === 0) {
-        err(`no git repositories found${opts.allRoot ? ` under '${opts.allRoot}'` : ""}`);
-        rc = 1;
-      }
+  if (opts.global || (opts.dirs.length === 0 && !opts.allRoot)) {
+    const gh = globalHooksDir(env);
+    if (!gh) process.exit(1);
+    if (!installOne("global", gh, opts, hookSum, downloaded)) rc = 1;
+  } else {
+    let found = 0;
+    for (const repo of discoverRepos(opts)) {
+      if (!repo) continue;
+      found = 1;
+      if (!installOne("repo", repo, opts, hookSum, downloaded)) rc = 1;
     }
-  } finally {
-    if (tmpd) rmSync(tmpd, { recursive: true, force: true });
+    if (found === 0) {
+      err(`no git repositories found${opts.allRoot ? ` under '${opts.allRoot}'` : ""}`);
+      rc = 1;
+    }
   }
 
   if (!opts.uninstall && rc === 0) {

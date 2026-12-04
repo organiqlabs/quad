@@ -1,20 +1,10 @@
 /** Cleanup state shared by normal exit and the interrupt traps. */
 
-import { rmSync, unlinkSync } from "node:fs";
+import { unlinkSync } from "node:fs";
 
-export type Cleanup = { tempDir: string; sibling: string };
-
-const state: Cleanup = { tempDir: "", sibling: "" };
+const state = { sibling: "" };
 
 export function cleanup(): void {
-  if (state.tempDir) {
-    try {
-      rmSync(state.tempDir, { recursive: true, force: true });
-    } catch {
-      /* best effort */
-    }
-    state.tempDir = "";
-  }
   if (state.sibling) {
     try {
       unlinkSync(state.sibling);
@@ -23,10 +13,6 @@ export function cleanup(): void {
     }
     state.sibling = "";
   }
-}
-
-export function setTempDir(path: string): void {
-  state.tempDir = path;
 }
 
 export function setSibling(path: string): void {

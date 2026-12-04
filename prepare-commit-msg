@@ -3,11 +3,6 @@
 // quad-hook-signature: managed
 // @bun
 
-// src/hook/main.ts
-import { mkdtempSync } from "fs";
-import { tmpdir } from "os";
-import { join } from "path";
-
 // src/hook/excludes.ts
 var EXCLUDES = [
   ":(exclude,icase)*.env",
@@ -477,24 +472,15 @@ function readMessage(path) {
 }
 
 // src/hook/signals.ts
-import { rmSync, unlinkSync as unlinkSync2 } from "fs";
-var state = { tempDir: "", sibling: "" };
+import { unlinkSync as unlinkSync2 } from "fs";
+var state = { sibling: "" };
 function cleanup() {
-  if (state.tempDir) {
-    try {
-      rmSync(state.tempDir, { recursive: true, force: true });
-    } catch {}
-    state.tempDir = "";
-  }
   if (state.sibling) {
     try {
       unlinkSync2(state.sibling);
     } catch {}
     state.sibling = "";
   }
-}
-function setTempDir(path) {
-  state.tempDir = path;
 }
 function setSibling(path) {
   state.sibling = path;
@@ -564,14 +550,6 @@ async function run() {
   const { knobs, warnings } = resolveKnobs(env);
   for (const w of warnings)
     warn(w);
-  let tempDir;
-  try {
-    tempDir = mkdtempSync(join(tmpdir(), "quad-hook-"));
-  } catch {
-    warn("mktemp -d failed; skipping");
-    return;
-  }
-  setTempDir(tempDir);
   installSignalTraps();
   const ctx = collectDiff(knobs);
   if (!ctx) {

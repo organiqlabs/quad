@@ -4,10 +4,6 @@
  * quad prepare-commit-msg hook. Never blocks a commit: every failure warns on stderr
  * and exits 0. SIGINT/SIGTERM clean up temporary files and exit 130/143.
  */
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-
 import { collectDiff } from "./diff";
 import { DEFAULTS, printKnobs, resolveKnobs } from "./knobs";
 import { runGit } from "../shared/git";
@@ -22,7 +18,7 @@ import {
   readMessage,
   writeDraft,
 } from "./message";
-import { cleanup, installSignalTraps, setSibling, setTempDir } from "./signals";
+import { cleanup, installSignalTraps, setSibling } from "./signals";
 
 const argv = process.argv.slice(2);
 const messageFile = argv[0] ?? "";
@@ -84,14 +80,7 @@ async function run(): Promise<void> {
   const { knobs, warnings } = resolveKnobs(env);
   for (const w of warnings) warn(w);
 
-  let tempDir: string;
-  try {
-    tempDir = mkdtempSync(join(tmpdir(), "quad-hook-"));
-  } catch {
-    warn("mktemp -d failed; skipping");
-    return;
-  }
-  setTempDir(tempDir);
+  // Traps let SIGINT/SIGTERM unlink a half-written draft sibling before exit.
   installSignalTraps();
 
   const ctx = collectDiff(knobs);

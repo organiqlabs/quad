@@ -37,7 +37,7 @@ describe("signal handling", () => {
     }
   });
 
-  test("a normal failure still cleans up its temp directory", async () => {
+  test("a normal failure exits 0 and leaves the message file unchanged", async () => {
     const stub = stubApi({ not: "a response" });
     const s = scratchRepo("signal-clean");
     try {
