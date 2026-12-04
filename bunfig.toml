@@ -5,3 +5,6 @@ preload = []
 
 [fmt]
 printWidth = 100
+# Generated/published artifacts and docs embedding generated blocks: formatting them
+# breaks their checksums or the generated-block drift gate. `make test` covers them.
+ignorePatterns = ["installer.ts", "prepare-commit-msg", "README.md", "AGENTS.md"]
