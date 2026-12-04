@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { resolveKnobs } from "../src/hook/knobs";
 import { buildPrompt, buildRequestBody } from "../src/hook/prompt";
-import { parseResponse, stripControls, dropLeadingBlankLines } from "../src/hook/response";
+import { parseResponse, stripControls, dropLeadingBlankLinesSed } from "../src/hook/response";
 import type { DiffContext } from "../src/hook/diff";
 
 const ctx: DiffContext = {
@@ -39,6 +39,6 @@ describe("request assembly", () => {
 
   test("control characters and fence-only lines are removed", () => {
     expect(stripControls("a\u0007b\tc")).toBe("ab c");
-    expect(dropLeadingBlankLines("\n\n  \nmsg\n")).toBe("msg\n");
+    expect(dropLeadingBlankLinesSed("\n\n  \nmsg\n")).toBe("msg\n");
   });
 });

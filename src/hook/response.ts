@@ -1,5 +1,7 @@
 /** Response parsing, control-character stripping, fence removal, and error text. */
 
+import { emitLines, linesOf } from "./lines";
+
 export const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 
 export type TransportResult = { ok: true; text: string } | { ok: false; error: string };
@@ -77,24 +79,15 @@ export function formatErrorText(s: string): string {
   return Buffer.from(stripControls(s), "utf8").subarray(0, 200).toString("utf8");
 }
 
-/** sed line helpers. A trailing newline terminates the last line; it is not a new line. */
-function linesOf(s: string): string[] {
-  const parts = s.split("\n");
-  return s.endsWith("\n") ? parts.slice(0, -1) : parts;
-}
-
-function emitLines(lines: string[]): string {
-  return lines.length ? `${lines.join("\n")}\n` : "";
-}
-
 /** `sed -E -e '/^[[:space:]]*[`~]{3,}([A-Za-z0-9_.+#-]+)?[[:space:]]*$/d'` */
 function dropFenceLines(s: string): string {
   const re = /^[ \t\r\v\f]*[`~]{3,}[A-Za-z0-9_.+#-]*[ \t\r\v\f]*$/;
   return emitLines(linesOf(s).filter((line) => !re.test(line)));
 }
 
-/** `sed -e '/[^[:space:]]/,$!d'` — drop leading whitespace-only lines. */
-export function dropLeadingBlankLines(s: string): string {
+/** `sed -e '/[^[:space:]]/,$!d'` — drop leading whitespace-only lines; the sed
+ * output convention keeps the trailing newline (cleanResponse strips it after). */
+export function dropLeadingBlankLinesSed(s: string): string {
   const lines = linesOf(s);
   const idx = lines.findIndex((line) => /[^ \t\r\v\f]/.test(line));
   return idx < 0 ? "" : emitLines(lines.slice(idx));
@@ -103,5 +96,5 @@ export function dropLeadingBlankLines(s: string): string {
 /** Full response-to-message cleanup before post-processing. */
 export function cleanResponse(msg: string): string {
   // The reference assigns this through `$(...)`, which strips trailing newlines.
-  return dropLeadingBlankLines(dropFenceLines(stripControls(msg))).replace(/\n+$/, "");
+  return dropLeadingBlankLinesSed(dropFenceLines(stripControls(msg))).replace(/\n+$/, "");
 }

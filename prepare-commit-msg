@@ -64,6 +64,84 @@ var EXCLUDES = [
   ":(exclude,icase)*.map"
 ];
 
+// src/hook/knobs.ts
+var DEFAULTS = {
+  DEFAULT_MODEL: "gemini-3.5-flash-lite",
+  DEFAULT_MAX_INPUT_TOKENS: 8000,
+  DEFAULT_TIMEOUT: 20,
+  CHARS_PER_TOKEN: 3,
+  PROMPT_OVERHEAD_CHARS: 6000,
+  MIN_DIFF_CHARS: 2000,
+  BODY_WRAP_WIDTH: 82,
+  SUBJECT_WRAP_WIDTH: 60,
+  DETAIL_TEXT_MINIMAL: "Minimal:  Subject line + single paragraph of technical reasoning.",
+  DETAIL_TEXT_STANDARD: "Standard: Multi-paragraph technical justification: problem and solution.",
+  DETAIL_TEXT_DETAILED: "Detailed: Exhaustive docs: before/after state, logic flow, architectural implications."
+};
+var MODEL_RE = /^[A-Za-z0-9._-]+$/;
+var LIMITS = {
+  MAX_DIGITS_TOKENS: 9,
+  MAX_DIGITS_DIFF: 15,
+  MAX_DIGITS_TIMEOUT: 2,
+  STAT_CAP_BYTES: 4000
+};
+function printKnobs(write) {
+  for (const [name, value] of Object.entries(DEFAULTS)) {
+    write(`${name}	${value}
+`);
+  }
+}
+function validateUint(value, maxDigits, fallback) {
+  if (!value || !/^[0-9]+$/.test(value) || value.length > maxDigits)
+    return fallback;
+  const n = Number.parseInt(value, 10);
+  return n > 0 ? n : fallback;
+}
+function resolveKnobs(env) {
+  const warnings = [];
+  const d = DEFAULTS;
+  const rawModel = env.GEMINI_MODEL || d.DEFAULT_MODEL;
+  const modelValid = MODEL_RE.test(rawModel);
+  const model = modelValid ? rawModel : d.DEFAULT_MODEL;
+  const maxInputTokens = validateUint(env.GEMINI_MAX_INPUT_TOKENS, LIMITS.MAX_DIGITS_TOKENS, d.DEFAULT_MAX_INPUT_TOKENS);
+  const tokenDerived = Math.max(d.MIN_DIFF_CHARS, maxInputTokens * d.CHARS_PER_TOKEN - d.PROMPT_OVERHEAD_CHARS);
+  let maxDiffChars = tokenDerived;
+  if (env.GEMINI_MAX_DIFF_CHARS) {
+    maxDiffChars = validateUint(env.GEMINI_MAX_DIFF_CHARS, LIMITS.MAX_DIGITS_DIFF, tokenDerived);
+  }
+  if (maxDiffChars > tokenDerived)
+    maxDiffChars = tokenDerived;
+  const timeout = validateUint(env.GEMINI_TIMEOUT, LIMITS.MAX_DIGITS_TIMEOUT, d.DEFAULT_TIMEOUT);
+  const rawDetail = env.GEMINI_DETAIL_LEVEL ?? "minimal";
+  let detail = "minimal";
+  let detailText = d.DETAIL_TEXT_MINIMAL;
+  switch (rawDetail.toLowerCase()) {
+    case "minimal":
+      detail = "minimal";
+      detailText = d.DETAIL_TEXT_MINIMAL;
+      break;
+    case "standard":
+      detail = "standard";
+      detailText = d.DETAIL_TEXT_STANDARD;
+      break;
+    case "detailed":
+      detail = "detailed";
+      detailText = d.DETAIL_TEXT_DETAILED;
+      break;
+    default:
+      warnings.push(`GEMINI_DETAIL_LEVEL '${rawDetail}' is not one of minimal|standard|detailed; using minimal`);
+  }
+  if (!modelValid) {
+    warnings.push(`GEMINI_MODEL '${rawModel}' is not a valid model id; using '${d.DEFAULT_MODEL}'`);
+  }
+  const baseUrl = "https://generativelanguage.googleapis.com/v1beta/models";
+  const apiUrl = env.GEMINI_API_URL ?? `${baseUrl}/${model}:generateContent`;
+  return {
+    knobs: { model, apiUrl, maxDiffChars, maxInputTokens, timeout, detail, detailText },
+    warnings
+  };
+}
+
 // src/hook/diff.ts
 function git(args, cwd) {
   const r = spawnSync("git", args, { encoding: "utf8", cwd });
@@ -109,9 +187,10 @@ function collectDiff(knobs, cwd = process.cwd()) {
 `;
   const statBytes = gitBytes([...base, "--stat", "--no-color", "--", ".", ...EXCLUDES], cwd);
   let stat;
-  if (statBytes.length > 4000) {
-    const before = statBytes[statBytes.length - 4001];
-    const tail = statBytes.subarray(statBytes.length - 4000);
+  const statCap = LIMITS.STAT_CAP_BYTES;
+  if (statBytes.length > statCap) {
+    const before = statBytes[statBytes.length - statCap - 1];
+    const tail = statBytes.subarray(statBytes.length - statCap);
     if (before === 10) {
       stat = tail.toString("utf8");
     } else {
@@ -120,7 +199,7 @@ function collectDiff(knobs, cwd = process.cwd()) {
       if (!stat)
         stat = tail.toString("utf8");
     }
-    stat = `(Diff stat truncated to the last 4000 bytes.)
+    stat = `(Diff stat truncated to the last ${statCap} bytes.)
 ${stat}`;
   } else {
     stat = statBytes.toString("utf8");
@@ -136,78 +215,6 @@ ${stat}`;
   }
   const recent = git(["log", "-5", "--pretty=format:%s"], cwd);
   return { diff, note, stat, branch, recent };
-}
-
-// src/hook/knobs.ts
-var DEFAULTS = {
-  DEFAULT_MODEL: "gemini-3.5-flash-lite",
-  DEFAULT_MAX_INPUT_TOKENS: 8000,
-  DEFAULT_TIMEOUT: 20,
-  CHARS_PER_TOKEN: 3,
-  PROMPT_OVERHEAD_CHARS: 6000,
-  MIN_DIFF_CHARS: 2000,
-  BODY_WRAP_WIDTH: 82,
-  SUBJECT_WRAP_WIDTH: 60,
-  DETAIL_TEXT_MINIMAL: "Minimal:  Subject line + single paragraph of technical reasoning.",
-  DETAIL_TEXT_STANDARD: "Standard: Multi-paragraph technical justification: problem and solution.",
-  DETAIL_TEXT_DETAILED: "Detailed: Exhaustive docs: before/after state, logic flow, architectural implications."
-};
-var MODEL_RE = /^[A-Za-z0-9._-]+$/;
-function printKnobs(write) {
-  for (const [name, value] of Object.entries(DEFAULTS)) {
-    write(`${name}	${value}
-`);
-  }
-}
-function validateUint(value, maxDigits, fallback) {
-  if (!value || !/^[0-9]+$/.test(value) || value.length > maxDigits)
-    return fallback;
-  const n = Number.parseInt(value, 10);
-  return n > 0 ? n : fallback;
-}
-function resolveKnobs(env) {
-  const warnings = [];
-  const d = DEFAULTS;
-  const rawModel = env.GEMINI_MODEL || d.DEFAULT_MODEL;
-  const modelValid = MODEL_RE.test(rawModel);
-  const model = modelValid ? rawModel : d.DEFAULT_MODEL;
-  const maxInputTokens = validateUint(env.GEMINI_MAX_INPUT_TOKENS, 9, d.DEFAULT_MAX_INPUT_TOKENS);
-  const tokenDerived = Math.max(d.MIN_DIFF_CHARS, maxInputTokens * d.CHARS_PER_TOKEN - d.PROMPT_OVERHEAD_CHARS);
-  let maxDiffChars = tokenDerived;
-  if (env.GEMINI_MAX_DIFF_CHARS) {
-    maxDiffChars = validateUint(env.GEMINI_MAX_DIFF_CHARS, 15, tokenDerived);
-  }
-  if (maxDiffChars > tokenDerived)
-    maxDiffChars = tokenDerived;
-  const timeout = validateUint(env.GEMINI_TIMEOUT, 2, d.DEFAULT_TIMEOUT);
-  const rawDetail = env.GEMINI_DETAIL_LEVEL ?? "minimal";
-  let detail = "minimal";
-  let detailText = d.DETAIL_TEXT_MINIMAL;
-  switch (rawDetail.toLowerCase()) {
-    case "minimal":
-      detail = "minimal";
-      detailText = d.DETAIL_TEXT_MINIMAL;
-      break;
-    case "standard":
-      detail = "standard";
-      detailText = d.DETAIL_TEXT_STANDARD;
-      break;
-    case "detailed":
-      detail = "detailed";
-      detailText = d.DETAIL_TEXT_DETAILED;
-      break;
-    default:
-      warnings.push(`GEMINI_DETAIL_LEVEL '${rawDetail}' is not one of minimal|standard|detailed; using minimal`);
-  }
-  if (!modelValid) {
-    warnings.push(`GEMINI_MODEL '${rawModel}' is not a valid model id; using '${d.DEFAULT_MODEL}'`);
-  }
-  const baseUrl = "https://generativelanguage.googleapis.com/v1beta/models";
-  const apiUrl = env.GEMINI_API_URL ?? `${baseUrl}/${model}:generateContent`;
-  return {
-    knobs: { model, apiUrl, maxDiffChars, maxInputTokens, timeout, detail, detailText },
-    warnings
-  };
 }
 
 // src/hook/prompt.ts
@@ -235,6 +242,19 @@ function buildPrompt(knobs, ctx) {
 }
 function buildRequestBody(prompt) {
   return JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] });
+}
+
+// src/hook/lines.ts
+function linesOf(s) {
+  const parts = s.split(`
+`);
+  return s.endsWith(`
+`) ? parts.slice(0, -1) : parts;
+}
+function emitLines(lines) {
+  return lines.length ? `${lines.join(`
+`)}
+` : "";
 }
 
 // src/hook/response.ts
@@ -291,45 +311,23 @@ function stripControls(s) {
 function formatErrorText(s) {
   return Buffer.from(stripControls(s), "utf8").subarray(0, 200).toString("utf8");
 }
-function linesOf(s) {
-  const parts = s.split(`
-`);
-  return s.endsWith(`
-`) ? parts.slice(0, -1) : parts;
-}
-function emitLines(lines) {
-  return lines.length ? `${lines.join(`
-`)}
-` : "";
-}
 function dropFenceLines(s) {
   const re = /^[ \t\r\v\f]*[`~]{3,}[A-Za-z0-9_.+#-]*[ \t\r\v\f]*$/;
   return emitLines(linesOf(s).filter((line) => !re.test(line)));
 }
-function dropLeadingBlankLines(s) {
+function dropLeadingBlankLinesSed(s) {
   const lines = linesOf(s);
   const idx = lines.findIndex((line) => /[^ \t\r\v\f]/.test(line));
   return idx < 0 ? "" : emitLines(lines.slice(idx));
 }
 function cleanResponse(msg) {
-  return dropLeadingBlankLines(dropFenceLines(stripControls(msg))).replace(/\n+$/, "");
+  return dropLeadingBlankLinesSed(dropFenceLines(stripControls(msg))).replace(/\n+$/, "");
 }
 
 // src/hook/postprocess.ts
 var DANGLING_RE = /^([\s\S]*\s)(a|an|the|and|or|but|nor|yet|so|for|with|of|to|in|on|at|by|from|as)[.,;:!?]*\s*$/;
 function stripTrailing(s) {
   return s.replace(/\n+$/, "");
-}
-function linesOf2(s) {
-  const parts = s.split(`
-`);
-  return s.endsWith(`
-`) ? parts.slice(0, -1) : parts;
-}
-function emitLines2(lines) {
-  return lines.length ? `${lines.join(`
-`)}
-` : "";
 }
 function cleanDanglingLine(line) {
   let cur = line;
@@ -345,7 +343,7 @@ function cleanDanglingLine(line) {
   return cur;
 }
 function cleanDanglingWords(text) {
-  const lines = linesOf2(`${text}
+  const lines = linesOf(`${text}
 `);
   if (lines.length === 0)
     return "";
@@ -355,12 +353,12 @@ function cleanDanglingWords(text) {
     i -= 1;
   if (i > 0)
     lines[i] = cleanDanglingLine(lines[i]);
-  return stripTrailing(emitLines2(lines));
+  return stripTrailing(emitLines(lines));
 }
-function dropLeadingBlankLines2(s) {
-  const lines = linesOf2(s);
+function dropLeadingBlankLinesStripped(s) {
+  const lines = linesOf(s);
   const idx = lines.findIndex((line) => /[^ \t\r\v\f]/.test(line));
-  return idx < 0 ? "" : stripTrailing(emitLines2(lines.slice(idx)));
+  return idx < 0 ? "" : stripTrailing(emitLines(lines.slice(idx)));
 }
 function wrapText(body, width) {
   const out = [];
@@ -371,7 +369,7 @@ function wrapText(body, width) {
       cur = "";
     }
   };
-  for (const line of linesOf2(body)) {
+  for (const line of linesOf(body)) {
     if (/^[ \t\r\v\f]*$/.test(line)) {
       flush();
       out.push("");
@@ -389,7 +387,7 @@ function wrapText(body, width) {
     }
   }
   flush();
-  return stripTrailing(emitLines2(out));
+  return stripTrailing(emitLines(out));
 }
 function postprocess(cleaned, bodyWidth) {
   const withCleanTail = cleanDanglingWords(cleaned);
@@ -398,7 +396,7 @@ function postprocess(cleaned, bodyWidth) {
   const subject = allLines[0] ?? "";
   const rem = allLines.slice(1).join(`
 `);
-  const body = dropLeadingBlankLines2(rem.startsWith(`
+  const body = dropLeadingBlankLinesStripped(rem.startsWith(`
 `) ? rem.slice(1) : rem);
   if (body) {
     const wrapped = wrapText(`${body}

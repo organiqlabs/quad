@@ -5,20 +5,13 @@
  * stripped value, matching what the reference assigns to its variables.
  */
 
+import { emitLines, linesOf } from "./lines";
+
 const DANGLING_RE =
   /^([\s\S]*\s)(a|an|the|and|or|but|nor|yet|so|for|with|of|to|in|on|at|by|from|as)[.,;:!?]*\s*$/;
 
 function stripTrailing(s: string): string {
   return s.replace(/\n+$/, "");
-}
-
-function linesOf(s: string): string[] {
-  const parts = s.split("\n");
-  return s.endsWith("\n") ? parts.slice(0, -1) : parts;
-}
-
-function emitLines(lines: string[]): string {
-  return lines.length ? `${lines.join("\n")}\n` : "";
 }
 
 /** Drop trailing connector words from one line, never emptying it. */
@@ -45,8 +38,10 @@ export function cleanDanglingWords(text: string): string {
   return stripTrailing(emitLines(lines));
 }
 
-/** The value of `BODY="$(printf '%s' "$BODY" | sed -e '/[^[:space:]]/,$!d')"`. */
-export function dropLeadingBlankLines(s: string): string {
+/** The value of `BODY="$(printf '%s' "$BODY" | sed -e '/[^[:space:]]/,$!d')"` —
+ * the `$(...)` assignment strips the trailing newline, unlike the sed-faithful
+ * `dropLeadingBlankLinesSed` in response.ts. */
+export function dropLeadingBlankLinesStripped(s: string): string {
   const lines = linesOf(s);
   const idx = lines.findIndex((line) => /[^ \t\r\v\f]/.test(line));
   return idx < 0 ? "" : stripTrailing(emitLines(lines.slice(idx)));
@@ -91,7 +86,7 @@ export function postprocess(cleaned: string, bodyWidth: number): Draft {
   const allLines = withCleanTail.split("\n");
   const subject = allLines[0] ?? "";
   const rem = allLines.slice(1).join("\n");
-  const body = dropLeadingBlankLines(rem.startsWith("\n") ? rem.slice(1) : rem);
+  const body = dropLeadingBlankLinesStripped(rem.startsWith("\n") ? rem.slice(1) : rem);
   if (body) {
     const wrapped = wrapText(`${body}\n`, bodyWidth);
     return { subject, rendered: `${subject}\n\n${wrapped}` };
