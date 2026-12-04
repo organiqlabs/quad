@@ -175,7 +175,8 @@ make help                  # all targets (install, uninstall, checksums, ...)
 ```
 
 After pushing a release tag, run `make check-release` (network): it fetches `checksums.txt`,
-`install.sh` and `prepare-commit-msg` from `TAG`, verifies the published hashes, and performs
+`install.sh`, `prepare-commit-msg` and `installer.ts` from `TAG`, verifies the published hashes
+for the three checksummed artifacts, and performs
 a throwaway `--dir` install in a scratch repo. [RELEASING.md](RELEASING.md) requires it; it is
 deliberately outside `make test`, which stays offline.
 

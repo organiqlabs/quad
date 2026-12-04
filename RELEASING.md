@@ -64,8 +64,8 @@ Confirm the reader agrees before moving on: `bash install.sh --print-tag` must p
    `make install ARGS='--help'` — the examples must show the new tag.
 
 4. **Regenerate the published checksums.** This is mandatory after _any_ edit to
-   `prepare-commit-msg` or `install.sh`; a stale hash makes the installer reject the hook
-   for every user:
+   `prepare-commit-msg`, `install.sh` or `installer.ts`; a stale hash makes the installer
+   reject the hook for every user. `checksums.txt` covers all three artifacts:
 
    ```sh
    make checksums
@@ -106,8 +106,9 @@ Confirm the reader agrees before moving on: `bash install.sh --print-tag` must p
    make check-release
    ```
 
-   It reads `TAG` through `bash install.sh --print-tag`, fetches `checksums.txt`, `install.sh`
-   and `prepare-commit-msg` from that tag, verifies the published hashes, and does a throwaway
+   It reads `TAG` through `bash install.sh --print-tag`, fetches `checksums.txt`,
+   `install.sh`, `prepare-commit-msg` and `installer.ts` from that tag, verifies the published
+   hashes for the three checksummed artifacts, and does a throwaway
    `--dir` install in a scratch repo so the installer's own checksum verification runs against
    the pushed files. It needs network access and is deliberately outside `make test`; a red
    result means the tag is not safe to announce.
