@@ -1,8 +1,8 @@
 /** Git hooks-directory resolution, ownership bookkeeping, and uninstall restoration. */
 
-import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { runGit } from "../shared/git";
 
 export const HOOK_NAME = "prepare-commit-msg";
 export const MANAGED_KEY = "quad.hooksPathManaged";
@@ -11,26 +11,9 @@ export function err(message: string): void {
   process.stderr.write(`quad-install: ${message}\n`);
 }
 
+/** Read a global git-config key; empty on any failure. */
 function gitConfig(args: string[]): string {
-  const r = spawnSync("git", ["config", "--global", ...args], { encoding: "utf8" });
-  if (r.error || r.status !== 0) return "";
-  return r.stdout.replace(/\n+$/, "");
-}
-
-function git(args: string[]): string {
-  const r = spawnSync("git", args, { encoding: "utf8" });
-  if (r.error || r.status !== 0) return "";
-  return r.stdout.replace(/\n+$/, "");
-}
-
-function hasGitConfig(key: string): boolean {
-  const r = spawnSync("git", ["config", "--global", key], { encoding: "utf8" });
-  return !r.error && r.status === 0;
-}
-
-function gitOk(args: string[]): boolean {
-  const r = spawnSync("git", args, { encoding: "utf8" });
-  return !r.error && r.status === 0;
+  return runGit(["config", "--global", ...args]).stdout;
 }
 
 function requireHome(env: NodeJS.ProcessEnv): string | null {
@@ -85,11 +68,9 @@ export function managedHooksDir(): string {
 /** Print warnings for the global hooksPath change; restore it only when quad set it. */
 export function globalPostAction(hd: string, phase: "install" | "uninstall"): boolean {
   if (phase === "install") {
-    if (hasGitConfig("core.hooksPath")) return true;
-    const r = spawnSync("git", ["config", "--global", "core.hooksPath", hd], {
-      encoding: "utf8",
-    });
-    if (r.error || r.status !== 0) {
+    if (runGit(["config", "--global", "core.hooksPath"]).ok) return true;
+    const r = runGit(["config", "--global", "core.hooksPath", hd]);
+    if (!r.ok) {
       err(
         `installed, but could not set global core.hooksPath; run: git config --global core.hooksPath '${hd}'`,
       );
@@ -115,7 +96,7 @@ export function globalPostAction(hd: string, phase: "install" | "uninstall"): bo
       : [];
     if (others.length === 0) {
       gitConfig(["--unset", MANAGED_KEY]);
-      if (gitOk(["config", "--global", "--unset", "core.hooksPath"])) {
+      if (runGit(["config", "--global", "--unset", "core.hooksPath"]).ok) {
         err("removed the global core.hooksPath quad set — per-repo .git/hooks are active again");
         return true;
       }
@@ -138,7 +119,7 @@ export function globalPostAction(hd: string, phase: "install" | "uninstall"): bo
 }
 
 export function repoHooksDir(repo: string): string | null {
-  const hd = git(["-C", repo, "rev-parse", "--git-path", "hooks"]);
+  const hd = runGit(["-C", repo, "rev-parse", "--git-path", "hooks"]).stdout;
   if (!hd) return null;
   return hd.startsWith("/") ? hd : resolve(repo, hd);
 }

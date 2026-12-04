@@ -3,6 +3,17 @@
 
 // src/installer/main.ts
 import { spawnSync as spawnSync2 } from "child_process";
+
+// src/shared/git.ts
+import { spawnSync } from "child_process";
+function runGit(args, cwd) {
+  const r = spawnSync("git", args, { encoding: "utf8", cwd });
+  if (r.error || r.status !== 0)
+    return { ok: false, stdout: "" };
+  return { ok: true, stdout: r.stdout.replace(/\n+$/, "") };
+}
+
+// src/installer/main.ts
 import {
   chmodSync,
   copyFileSync,
@@ -53,7 +64,6 @@ async function downloadVerified(raw, filename, expected) {
 }
 
 // src/installer/hooks-path.ts
-import { spawnSync } from "child_process";
 import { existsSync, readdirSync, readFileSync as readFileSync2 } from "fs";
 import { resolve } from "path";
 var HOOK_NAME = "prepare-commit-msg";
@@ -63,24 +73,7 @@ function err(message) {
 `);
 }
 function gitConfig(args) {
-  const r = spawnSync("git", ["config", "--global", ...args], { encoding: "utf8" });
-  if (r.error || r.status !== 0)
-    return "";
-  return r.stdout.replace(/\n+$/, "");
-}
-function git(args) {
-  const r = spawnSync("git", args, { encoding: "utf8" });
-  if (r.error || r.status !== 0)
-    return "";
-  return r.stdout.replace(/\n+$/, "");
-}
-function hasGitConfig(key) {
-  const r = spawnSync("git", ["config", "--global", key], { encoding: "utf8" });
-  return !r.error && r.status === 0;
-}
-function gitOk(args) {
-  const r = spawnSync("git", args, { encoding: "utf8" });
-  return !r.error && r.status === 0;
+  return runGit(["config", "--global", ...args]).stdout;
 }
 function requireHome(env) {
   if (!env.HOME) {
@@ -128,12 +121,10 @@ function managedHooksDir() {
 }
 function globalPostAction(hd, phase) {
   if (phase === "install") {
-    if (hasGitConfig("core.hooksPath"))
+    if (runGit(["config", "--global", "core.hooksPath"]).ok)
       return true;
-    const r = spawnSync("git", ["config", "--global", "core.hooksPath", hd], {
-      encoding: "utf8"
-    });
-    if (r.error || r.status !== 0) {
+    const r = runGit(["config", "--global", "core.hooksPath", hd]);
+    if (!r.ok) {
       err(`installed, but could not set global core.hooksPath; run: git config --global core.hooksPath '${hd}'`);
       return false;
     }
@@ -152,7 +143,7 @@ function globalPostAction(hd, phase) {
     const others = existsSync(hd) ? readdirSync(hd).filter((name) => !name.startsWith(HOOK_NAME)) : [];
     if (others.length === 0) {
       gitConfig(["--unset", MANAGED_KEY]);
-      if (gitOk(["config", "--global", "--unset", "core.hooksPath"])) {
+      if (runGit(["config", "--global", "--unset", "core.hooksPath"]).ok) {
         err("removed the global core.hooksPath quad set \u2014 per-repo .git/hooks are active again");
         return true;
       }
@@ -168,7 +159,7 @@ function globalPostAction(hd, phase) {
   return true;
 }
 function repoHooksDir(repo) {
-  const hd = git(["-C", repo, "rev-parse", "--git-path", "hooks"]);
+  const hd = runGit(["-C", repo, "rev-parse", "--git-path", "hooks"]).stdout;
   if (!hd)
     return null;
   return hd.startsWith("/") ? hd : resolve(repo, hd);
@@ -273,17 +264,11 @@ function parseArgs(argv) {
   }
   return opts;
 }
-function git2(args) {
-  const r = spawnSync2("git", args, { encoding: "utf8" });
-  if (r.error || r.status !== 0)
-    return "";
-  return r.stdout.replace(/\n+$/, "");
-}
 function discoverRepos(opts) {
   if (opts.dirs.length > 0)
     return [...new Set(opts.dirs)].sort();
   const roots = new Set;
-  const top = git2(["-C", opts.allRoot, "rev-parse", "--show-toplevel"]);
+  const top = runGit(["-C", opts.allRoot, "rev-parse", "--show-toplevel"]).stdout;
   if (top)
     roots.add(top);
   const r = spawnSync2("find", [opts.allRoot, "-name", ".git", "-prune", "-print"], {
@@ -297,7 +282,7 @@ function discoverRepos(opts) {
       roots.add(line.replace(/\/\.git$/, ""));
     }
   }
-  return [...roots].filter((d) => git2(["-C", d, "rev-parse", "--git-path", "hooks"]) !== "").sort();
+  return [...roots].filter((d) => runGit(["-C", d, "rev-parse", "--git-path", "hooks"]).stdout !== "").sort();
 }
 function beforeTs() {
   const d = new Date;
@@ -390,7 +375,7 @@ async function main() {
   const opts = parseArgs(argv);
   if (!opts)
     process.exit(2);
-  if (spawnSync2("git", ["--version"]).error) {
+  if (!runGit(["--version"]).ok) {
     err("'git' not found; install it and retry");
     process.exit(1);
   }

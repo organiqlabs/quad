@@ -7,10 +7,10 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
 
 import { collectDiff } from "./diff";
 import { DEFAULTS, printKnobs, resolveKnobs } from "./knobs";
+import { runGit } from "../shared/git";
 import { buildPrompt, buildRequestBody } from "./prompt";
 import { callApi, cleanResponse, formatErrorText, parseResponse } from "./response";
 import { postprocess } from "./postprocess";
@@ -52,7 +52,7 @@ async function run(): Promise<void> {
 
   // The TypeScript hook only shells out to git. The reference guarded nine tools;
   // the rest are no longer used and guarding them would be false (tracked in plan.md).
-  if (spawnSync("git", ["--version"]).error) {
+  if (!runGit(["--version"]).ok) {
     warn("'git' not found; skipping");
     return;
   }

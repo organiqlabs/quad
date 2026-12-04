@@ -4,6 +4,7 @@
  * and installs it. Default: global hooks dir. --dir/--all target specific repos.
  */
 import { spawnSync } from "node:child_process";
+import { runGit } from "../shared/git";
 import {
   chmodSync,
   copyFileSync,
@@ -130,16 +131,10 @@ function parseArgs(argv: string[]): Options | null {
   return opts;
 }
 
-function git(args: string[]): string {
-  const r = spawnSync("git", args, { encoding: "utf8" });
-  if (r.error || r.status !== 0) return "";
-  return r.stdout.replace(/\n+$/, "");
-}
-
 function discoverRepos(opts: Options): string[] {
   if (opts.dirs.length > 0) return [...new Set(opts.dirs)].sort();
   const roots = new Set<string>();
-  const top = git(["-C", opts.allRoot, "rev-parse", "--show-toplevel"]);
+  const top = runGit(["-C", opts.allRoot, "rev-parse", "--show-toplevel"]).stdout;
   if (top) roots.add(top);
   const r = spawnSync("find", [opts.allRoot, "-name", ".git", "-prune", "-print"], {
     encoding: "utf8",
@@ -150,7 +145,9 @@ function discoverRepos(opts: Options): string[] {
       roots.add(line.replace(/\/\.git$/, ""));
     }
   }
-  return [...roots].filter((d) => git(["-C", d, "rev-parse", "--git-path", "hooks"]) !== "").sort();
+  return [...roots]
+    .filter((d) => runGit(["-C", d, "rev-parse", "--git-path", "hooks"]).stdout !== "")
+    .sort();
 }
 
 function beforeTs(): string {
@@ -254,7 +251,7 @@ async function main(): Promise<void> {
   const opts = parseArgs(argv);
   if (!opts) process.exit(2);
 
-  if (spawnSync("git", ["--version"]).error) {
+  if (!runGit(["--version"]).ok) {
     err("'git' not found; install it and retry");
     process.exit(1);
   }

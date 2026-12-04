@@ -7,10 +7,6 @@
 import { mkdtempSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { spawnSync as spawnSync2 } from "child_process";
-
-// src/hook/diff.ts
-import { spawnSync } from "child_process";
 
 // src/hook/excludes.ts
 var EXCLUDES = [
@@ -142,19 +138,25 @@ function resolveKnobs(env) {
   };
 }
 
-// src/hook/diff.ts
-function git(args, cwd) {
+// src/shared/git.ts
+import { spawnSync } from "child_process";
+function runGit(args, cwd) {
   const r = spawnSync("git", args, { encoding: "utf8", cwd });
   if (r.error || r.status !== 0)
-    return "";
-  return r.stdout.replace(/\n+$/, "");
+    return { ok: false, stdout: "" };
+  return { ok: true, stdout: r.stdout.replace(/\n+$/, "") };
 }
-function gitBytes(args, cwd) {
+function runGitBytes(args, cwd) {
   const r = spawnSync("git", args, { cwd });
   if (r.error || r.status !== 0)
-    return Buffer.alloc(0);
-  return Buffer.isBuffer(r.stdout) ? r.stdout : Buffer.from(r.stdout ?? "");
+    return { ok: false, stdout: Buffer.alloc(0) };
+  return {
+    ok: true,
+    stdout: Buffer.isBuffer(r.stdout) ? r.stdout : Buffer.from(r.stdout ?? "")
+  };
 }
+
+// src/hook/diff.ts
 function takeChars(s, n) {
   return Array.from(s).slice(0, n).join("");
 }
@@ -163,7 +165,7 @@ function charCount(s) {
 }
 function collectDiff(knobs, cwd = process.cwd()) {
   const base = ["diff", "--no-ext-diff", "--no-textconv", "--cached"];
-  const fullDiff = git([...base, "--no-color", "--unified=2", "--", ".", ...EXCLUDES], cwd);
+  const fullDiff = runGit([...base, "--no-color", "--unified=2", "--", ".", ...EXCLUDES], cwd).stdout;
   if (!fullDiff)
     return null;
   let diff = fullDiff;
@@ -185,7 +187,7 @@ function collectDiff(knobs, cwd = process.cwd()) {
 `))
     diff += `
 `;
-  const statBytes = gitBytes([...base, "--stat", "--no-color", "--", ".", ...EXCLUDES], cwd);
+  const statBytes = runGitBytes([...base, "--stat", "--no-color", "--", ".", ...EXCLUDES], cwd).stdout;
   let stat;
   const statCap = LIMITS.STAT_CAP_BYTES;
   if (statBytes.length > statCap) {
@@ -204,16 +206,16 @@ ${stat}`;
   } else {
     stat = statBytes.toString("utf8");
   }
-  let branch = git(["branch", "--show-current"], cwd);
+  let branch = runGit(["branch", "--show-current"], cwd).stdout;
   if (!branch) {
-    branch = git(["rev-parse", "--abbrev-ref", "HEAD"], cwd);
+    branch = runGit(["rev-parse", "--abbrev-ref", "HEAD"], cwd).stdout;
     if (!branch || branch === "HEAD" || branch === "(detached)") {
-      const short = git(["rev-parse", "--short", "HEAD"], cwd);
+      const short = runGit(["rev-parse", "--short", "HEAD"], cwd).stdout;
       if (short)
         branch = `detached at ${short}`;
     }
   }
-  const recent = git(["log", "-5", "--pretty=format:%s"], cwd);
+  const recent = runGit(["log", "-5", "--pretty=format:%s"], cwd).stdout;
   return { diff, note, stat, branch, recent };
 }
 
@@ -533,7 +535,7 @@ async function run() {
     warn(`message file '${messageFile}' not readable (missing, not a regular file, or no permission); skipping`);
     return;
   }
-  if (spawnSync2("git", ["--version"]).error) {
+  if (!runGit(["--version"]).ok) {
     warn("'git' not found; skipping");
     return;
   }
