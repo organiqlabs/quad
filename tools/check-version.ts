@@ -4,7 +4,12 @@ import { resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "..");
 const TAG_RE = /^v[0-9]+\.[0-9]+\.[0-9]+$/;
-const RELEASE_FILES = ["install.sh", "README.md"];
+const RELEASE_FILES = [
+  "install.sh",
+  "README.md",
+  "src/installer/main.ts",
+  "src/installer/checksum.ts",
+];
 
 const printed = spawnSync("bash", ["install.sh", "--print-tag"], {
   cwd: root,

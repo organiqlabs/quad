@@ -202,7 +202,7 @@ function looksLikeQuadHook(path) {
 }
 
 // src/installer/main.ts
-var TAG = "v1.0.2";
+var TAG = process.env.QUAD_TAG ?? "v1.0.2";
 var ORG_REPO = "organiqlabs/quad";
 function usage() {
   process.stdout.write(`quad installer \u2014 installs the prepare-commit-msg hook (release ${TAG})

@@ -16,9 +16,15 @@ parsing the assignment. `tools/check-version.ts` and `tests/version.test.ts` use
 quoting or formatting change cannot silently break the gate; a reader that does not return a
 `vX.Y.Z` tag fails the check.
 
-The other release-bearing file is `README.md`, whose two GitHub URLs must be kept in sync
-manually. `make check-version` scans exactly `install.sh` and `README.md` (the allowlist in
-`tools/check-version.ts`); it fails if either disagrees with `TAG`. Unrelated tracked docs may
+The installer consumes the tag at runtime: `install.sh` exports `QUAD_TAG` before exec'ing
+`src/installer/main.ts`, and `rawBase()` in `src/installer/checksum.ts` reads the same variable.
+Both keep a baked fallback for a standalone `bun installer.js --print-tag`; those literals are
+release-bearing too.
+
+The other release-bearing files are `README.md` (two GitHub URLs) and the embedded fallbacks
+in `src/installer/main.ts` and `src/installer/checksum.ts`. `make check-version` scans exactly
+`install.sh`, `README.md`, `src/installer/main.ts` and `src/installer/checksum.ts` (the allowlist
+in `tools/check-version.ts`); it fails if any disagrees with `TAG`. Unrelated tracked docs may
 quote historical versions without blocking a bump, so no exemption edits are needed when
 new docs are added. `AGENTS.md` deliberately names no version.
 
@@ -44,7 +50,9 @@ Confirm the reader agrees before moving on: `bash install.sh --print-tag` must p
 `vX.Y.Z`.
 
 2. **Update the remaining literal references.** In `README.md`, change both the quick
-   install URL and the manual-download URL to `vX.Y.Z`. Then confirm nothing drifted:
+   install URL and the manual-download URL to `vX.Y.Z`. Change the baked fallback in
+   `src/installer/main.ts` (`const TAG = process.env.QUAD_TAG ?? "vX.Y.Z"`) and the fallback
+   tag in `src/installer/checksum.ts` (`env.QUAD_TAG ?? "vX.Y.Z"`). Then confirm nothing drifted:
 
    ```sh
    make check-version        # all release references match TAG=vX.Y.Z

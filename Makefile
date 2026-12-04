@@ -108,6 +108,11 @@ check-release: ## verify published TAG artifacts (network; required before annou
 	    printf 'check-release: published %s reports TAG %s, not %s\n' "$(INSTALLER)" "$$pub_tag" "$$tag" >&2; exit 1; \
 	  fi; \
 	fi; \
+	if js_tag="$$(bun "$$tmp/$(INSTALLER_JS)" --print-tag 2>/dev/null)"; then \
+	  if [ "$$js_tag" != "$$tag" ]; then \
+	    printf 'check-release: published %s reports TAG %s, not %s\n' "$(INSTALLER_JS)" "$$js_tag" "$$tag" >&2; exit 1; \
+	  fi; \
+	fi; \
 	mkdir -p "$$tmp/home" "$$tmp/repo"; \
 	git -C "$$tmp/repo" init -q; \
 	if ! HOME="$$tmp/home" XDG_CONFIG_HOME="$$tmp/home/.config" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$$tmp/gitconfig" \
