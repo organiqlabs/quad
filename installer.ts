@@ -165,8 +165,8 @@ function looksLikeQuadHook(path) {
 // src/installer/main.ts
 var TAG = process.env.QUAD_TAG ?? "v1.0.2";
 var ORG_REPO = "organiqlabs/quad";
-function usage() {
-  process.stdout.write(`quad installer \u2014 installs the prepare-commit-msg hook (release ${TAG})
+function usageText() {
+  return `quad installer \u2014 installs the prepare-commit-msg hook (release ${TAG})
 
 usage: install.sh [options]
 
@@ -190,7 +190,15 @@ Examples:
   curl -fsSL https://raw.githubusercontent.com/${ORG_REPO}/${TAG}/install.sh | bash -s -- --dir ~/src/myrepo
   curl -fsSL https://raw.githubusercontent.com/${ORG_REPO}/${TAG}/install.sh | bash -s -- --all ~/src
   curl -fsSL https://raw.githubusercontent.com/${ORG_REPO}/${TAG}/install.sh | bash -s -- --uninstall
-`);
+`;
+}
+function nextValue(flag, argv, i) {
+  const value = argv[i + 1];
+  if (!value)
+    return { error: `${flag} needs a value` };
+  if (value.startsWith("-"))
+    return { error: `${flag}: '${value}' looks like a flag, not a path` };
+  return { value };
 }
 function parseArgs(argv) {
   const opts = { dirs: [], allRoot: "", global: false, uninstall: false, force: false };
@@ -198,30 +206,18 @@ function parseArgs(argv) {
     const arg = argv[i];
     switch (arg) {
       case "--dir": {
-        const value = argv[i + 1];
-        if (!value) {
-          err("--dir needs a value");
-          return null;
-        }
-        if (value.startsWith("-")) {
-          err(`--dir: '${value}' looks like a flag, not a path`);
-          return null;
-        }
-        opts.dirs.push(value);
+        const next = nextValue("--dir", argv, i);
+        if ("error" in next)
+          return { type: "error", message: next.error };
+        opts.dirs.push(next.value);
         i += 1;
         break;
       }
       case "--all": {
-        const value = argv[i + 1];
-        if (!value) {
-          err("--all needs a value");
-          return null;
-        }
-        if (value.startsWith("-")) {
-          err(`--all: '${value}' looks like a flag, not a path`);
-          return null;
-        }
-        opts.allRoot = value;
+        const next = nextValue("--all", argv, i);
+        if ("error" in next)
+          return { type: "error", message: next.error };
+        opts.allRoot = next.value;
         i += 1;
         break;
       }
@@ -235,23 +231,18 @@ function parseArgs(argv) {
         opts.force = true;
         break;
       case "--print-tag":
-        process.stdout.write(`${TAG}
-`);
-        process.exit(0);
+        return { type: "print-tag" };
       case "--help":
       case "-h":
-        usage();
-        process.exit(0);
+        return { type: "help" };
       default:
-        err(`unknown flag '${arg}' (see --help)`);
-        return null;
+        return { type: "error", message: `unknown flag '${arg}' (see --help)` };
     }
   }
   if (opts.global && (opts.dirs.length > 0 || opts.allRoot)) {
-    err("--global cannot be combined with --dir/--all");
-    return null;
+    return { type: "error", message: "--global cannot be combined with --dir/--all" };
   }
-  return opts;
+  return { type: "options", options: opts };
 }
 function discoverRepos(opts) {
   if (opts.dirs.length > 0)
@@ -367,16 +358,26 @@ function installOne(kind, target, hookSum, force, downloaded) {
     return claimGlobalHooksPath(hd);
   return true;
 }
-async function main() {
-  const argv = process.argv.slice(2);
-  const opts = parseArgs(argv);
-  if (!opts)
-    process.exit(2);
+async function run(argv, env = process.env) {
+  const parsed = parseArgs(argv);
+  if (parsed.type === "print-tag") {
+    process.stdout.write(`${TAG}
+`);
+    return 0;
+  }
+  if (parsed.type === "help") {
+    process.stdout.write(usageText());
+    return 0;
+  }
+  if (parsed.type === "error") {
+    err(parsed.message);
+    return 2;
+  }
+  const opts = parsed.options;
   if (!runGit(["--version"]).ok) {
     err("'git' not found; install it and retry");
-    process.exit(1);
+    return 1;
   }
-  const env = process.env;
   const raw = rawBase(env);
   let hookSum = "";
   try {
@@ -387,12 +388,12 @@ async function main() {
     try {
       if (!hookSum) {
         err("could not fetch checksums.txt from the tag; refusing to install unverified code");
-        process.exit(1);
+        return 1;
       }
       downloaded = await downloadVerified(raw, HOOK_NAME, hookSum);
     } catch (error) {
       err(error instanceof Error ? error.message : String(error));
-      process.exit(1);
+      return 1;
     }
   }
   let rc = 0;
@@ -404,7 +405,7 @@ async function main() {
   if (opts.global || opts.dirs.length === 0 && !opts.allRoot) {
     const gh = globalHooksDir(env);
     if (!gh)
-      process.exit(1);
+      return 1;
     applyOne("global", gh);
   } else {
     let found = 0;
@@ -428,6 +429,15 @@ every repo-local .git/hooks directory; use --dir PATH or --all ROOT to avoid tha
 The hook never blocks a commit; without a key it is inert. SKIP_AI_COMMIT=1 bypasses.
 `);
   }
-  process.exit(rc);
+  return rc;
 }
-await main();
+async function main() {
+  process.exit(await run(process.argv.slice(2)));
+}
+if (import.meta.main) {
+  await main();
+}
+export {
+  parseArgs,
+  run
+};

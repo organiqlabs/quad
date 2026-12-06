@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { looksLikeQuadHook } from "../src/installer/hooks-path";
+import { parseArgs } from "../src/installer/main";
 import { ROOT, scratchRepo } from "./helpers/repo";
 
 function sha(path: string): string {
@@ -66,6 +67,57 @@ function serveBootstrap() {
     },
   });
 }
+
+describe("parseArgs", () => {
+  test("returns options for --dir/--all/--force combinations", () => {
+    expect(parseArgs(["--dir", "/tmp/x", "--dir", "/tmp/y", "--force"])).toEqual({
+      type: "options",
+      options: {
+        dirs: ["/tmp/x", "/tmp/y"],
+        allRoot: "",
+        global: false,
+        uninstall: false,
+        force: true,
+      },
+    });
+    expect(parseArgs(["--all", "/tmp/root"])).toEqual({
+      type: "options",
+      options: { dirs: [], allRoot: "/tmp/root", global: false, uninstall: false, force: false },
+    });
+    expect(parseArgs([])).toEqual({
+      type: "options",
+      options: { dirs: [], allRoot: "", global: false, uninstall: false, force: false },
+    });
+  });
+
+  test("returns actions instead of exiting for --print-tag/--help", () => {
+    expect(parseArgs(["--print-tag"])).toEqual({ type: "print-tag" });
+    expect(parseArgs(["--print-tag", "--unknown"])).toEqual({ type: "print-tag" });
+    expect(parseArgs(["--help"])).toEqual({ type: "help" });
+    expect(parseArgs(["-h"])).toEqual({ type: "help" });
+  });
+
+  test("returns errors instead of exiting or printing", () => {
+    expect(parseArgs(["--dir"])).toEqual({ type: "error", message: "--dir needs a value" });
+    expect(parseArgs(["--all"])).toEqual({ type: "error", message: "--all needs a value" });
+    expect(parseArgs(["--dir", "--force"])).toEqual({
+      type: "error",
+      message: "--dir: '--force' looks like a flag, not a path",
+    });
+    expect(parseArgs(["--all", "-x"])).toEqual({
+      type: "error",
+      message: "--all: '-x' looks like a flag, not a path",
+    });
+    expect(parseArgs(["--nope"])).toEqual({
+      type: "error",
+      message: "unknown flag '--nope' (see --help)",
+    });
+    expect(parseArgs(["--global", "--dir", "/tmp/x"])).toEqual({
+      type: "error",
+      message: "--global cannot be combined with --dir/--all",
+    });
+  });
+});
 
 describe("installer", () => {
   test("bootstrap downloads and verifies installer.ts before handing off", async () => {
