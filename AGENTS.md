@@ -1,20 +1,24 @@
 # AGENTS.md
 
-Standalone Gemini-backed commit-message drafting hook. Files: `prepare-commit-msg` (POSIX sh preamble + bundled TypeScript run by Bun),
-`tests/` (Bun test suites), `tools/` (Bun generators and checker), `README.md`, `.gitignore`,
-`.gitattributes`, `LICENSE` (MIT), `install.sh` (curl installer for the hook; default
-target is the global git hooks directory — sets `core.hooksPath` to
-`~/.config/git/hooks` globally after a successful global install when unset;
-`--dir`/`--all` target specific repos; `--global` is the explicit form of the
-default) and `checksums.txt` (published sha256 of the hook and the installer, read from the
-tag at install time; regenerate after any edit to `prepare-commit-msg` or `install.sh`
-with `make checksums`). Local quality findings live in the gitignored
-`specs/pomona/tasks.md` queue driven by `/speckit.pomona.cycle` — local state, not
+Standalone Gemini-backed commit-message drafting hook. Published files: `prepare-commit-msg`
+(POSIX sh preamble + bundled TypeScript run by Bun, built from `src/hook/`), `installer.ts`
+(Bun bundle built from `src/installer/`, downloaded and checksum-verified by `install.sh`),
+and `install.sh` (curl installer for the hook; default target is the global git hooks
+directory — sets `core.hooksPath` to `~/.config/git/hooks` globally after a successful global
+install when unset; `--dir`/`--all` target specific repos; `--global` is the explicit form of
+the default). Plus `src/` (hook, installer, and shared TypeScript sources), `tests/` (Bun test
+suites), `tools/` (Bun generators, checker, and bundle builders), `README.md`, `.gitignore`,
+`.gitattributes`, `LICENSE` (MIT), and `checksums.txt` (published sha256 of all three published
+artifacts — `prepare-commit-msg`, `install.sh`, `installer.ts` — read from the tag at install
+time; regenerate after any edit to any of them with `make checksums`). Local quality findings
+live in the gitignored `.specify/extensions/pomona/tasks.md` queue, consumed via
+`SPECIFY_FEATURE_DIRECTORY=.specify/extensions/pomona /speckit.implement` — local state, not
 shipped. Git repo, branch `main`; no CI or build beyond the Makefile. Don't invent
 toolchain commands. This repo is published as `organiqlabs/quad` — `install.sh`
 downloads the release tag defined by `TAG` in `install.sh`, not the worktree. See
 `RELEASING.md` for the release procedure; `TAG` is the single source of truth and
-`make check-version` verifies the release-bearing files (`install.sh`, `README.md`) match it.
+`make check-version` verifies the release-bearing files (`install.sh`, `README.md`,
+`src/installer/main.ts`, `src/installer/checksum.ts`) match it.
 Read the tag through `bash install.sh --print-tag`; `tools/check-version.ts` and its suite consume
 that stable reader instead of parsing the assignment.
 Unrelated docs may quote historical versions without blocking a bump.
