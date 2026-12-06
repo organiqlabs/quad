@@ -5,6 +5,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ROOT } from "./helpers/repo";
 
+/**
+ * The fixture tag comes from the same stable reader the checker uses
+ * (`install.sh --print-tag`), never a copied literal: after a TAG bump a
+ * hardcoded fixture would disagree with the new TAG for the wrong reason and
+ * the drift test would pass without mutating anything.
+ */
+const CURRENT_TAG = (
+  spawnSync("bash", [join(ROOT, "install.sh"), "--print-tag"], { cwd: ROOT, encoding: "utf8" })
+    .stdout ?? ""
+).trim();
+
 function check(cwd: string): { code: number; out: string; err: string } {
   const r = spawnSync("bun", ["run", join(cwd, "tools/check-version.ts")], {
     cwd,
@@ -16,6 +27,7 @@ function check(cwd: string): { code: number; out: string; err: string } {
 
 describe("check-version", () => {
   test("passes on the clean checkout", () => {
+    expect(CURRENT_TAG).toMatch(/^v[0-9]+\.[0-9]+\.[0-9]+$/);
     const r = check(ROOT);
     expect(r.code).toBe(0);
     expect(r.out).toContain("all release references match TAG=");
@@ -47,7 +59,7 @@ describe("check-version", () => {
       spawnSync("git", ["init", "-q"], { cwd: tmp });
       spawnSync("git", ["config", "user.email", "t@t"], { cwd: tmp });
       spawnSync("git", ["config", "user.name", "t"], { cwd: tmp });
-      writeFileSync(join(tmp, "README.md"), "v1.0.2\n");
+      writeFileSync(join(tmp, "README.md"), `${CURRENT_TAG}\n`);
       spawnSync("git", ["add", "."], { cwd: tmp });
       spawnSync("git", ["commit", "-q", "-m", "init"], { cwd: tmp });
       writeFileSync(join(tmp, "README.md"), "v9.9.9\n");
@@ -75,13 +87,14 @@ describe("check-version", () => {
         spawnSync("git", ["init", "-q"], { cwd: tmp });
         spawnSync("git", ["config", "user.email", "t@t"], { cwd: tmp });
         spawnSync("git", ["config", "user.name", "t"], { cwd: tmp });
-        writeFileSync(join(tmp, "README.md"), "v1.0.2\n");
+        writeFileSync(join(tmp, "README.md"), `${CURRENT_TAG}\n`);
         spawnSync("git", ["add", "."], { cwd: tmp });
         spawnSync("git", ["commit", "-q", "-m", "init"], { cwd: tmp });
-        writeFileSync(
-          join(tmp, file),
-          readFileSync(join(tmp, file), "utf8").replace(/v1\.0\.2/g, "v9.9.9"),
-        );
+        const before = readFileSync(join(tmp, file), "utf8");
+        // Precondition: the copied fallback really carries the current tag, so
+        // the mutation below cannot pass vacuously after a bump.
+        expect(before).toContain(CURRENT_TAG);
+        writeFileSync(join(tmp, file), before.split(CURRENT_TAG).join("v9.9.9"));
         const r = check(tmp);
         expect(r.code).toBe(1);
         expect(r.err).toContain("disagree");
