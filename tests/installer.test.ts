@@ -13,12 +13,48 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { looksLikeQuadHook } from "../src/installer/hooks-path";
+import {
+  claimGlobalHooksPath,
+  looksLikeQuadHook,
+  managedHooksDir,
+  releaseGlobalHooksPath,
+  type HooksPathContext,
+} from "../src/installer/hooks-path";
 import { parseArgs } from "../src/installer/main";
 import { ROOT, scratchRepo } from "./helpers/repo";
 
 function sha(path: string): string {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
+}
+
+/** In-memory `git config --global` fake injected into hooks-path as its runner. */
+function fakeGitConfig(
+  initial: Record<string, string>,
+  opts: { failSet?: Set<string>; failUnset?: Set<string> } = {},
+) {
+  const store = new Map(Object.entries(initial));
+  const calls: string[][] = [];
+  const ctx: HooksPathContext = {
+    env: { HOME: "/home/test" },
+    runGit: (args) => {
+      calls.push(args);
+      const rest = args.slice(2); // strip "config", "--global"
+      const [a, b] = rest as [string, string];
+      if (a === "--unset") {
+        if (opts.failUnset?.has(b)) return { ok: false, stdout: "" };
+        store.delete(b);
+        return { ok: true, stdout: "" };
+      }
+      if (rest.length === 1) {
+        const value = store.get(a);
+        return value === undefined ? { ok: false, stdout: "" } : { ok: true, stdout: value };
+      }
+      if (opts.failSet?.has(a)) return { ok: false, stdout: "" };
+      store.set(a, b);
+      return { ok: true, stdout: "" };
+    },
+  };
+  return { ctx, store, calls };
 }
 
 function servePublished() {
@@ -224,21 +260,58 @@ describe("installer", () => {
   });
 
   test("the legacy hoosky ownership key is ignored", () => {
-    const s = scratchRepo("install-hoosky-key");
+    const fake = fakeGitConfig({ "hoosky.hooksPathManaged": "/tmp/legacy" });
+    expect(managedHooksDir(fake.ctx)).toBe("");
+    const flat = fake.calls.flat();
+    expect(flat).toContain("quad.hooksPathManaged");
+    expect(flat).not.toContain("hoosky.hooksPathManaged");
+  });
+
+  test("claimGlobalHooksPath reports already-set, claimed, and failed", () => {
+    const hd = "/home/test/.config/git/hooks";
+
+    const already = fakeGitConfig({ "core.hooksPath": "/elsewhere" });
+    expect(claimGlobalHooksPath(hd, already.ctx)).toBe("already-set");
+    expect(already.store.get("core.hooksPath")).toBe("/elsewhere");
+
+    const fresh = fakeGitConfig({});
+    expect(claimGlobalHooksPath(hd, fresh.ctx)).toBe("claimed");
+    expect(fresh.store.get("core.hooksPath")).toBe(hd);
+    expect(fresh.store.get("quad.hooksPathManaged")).toBe(hd);
+
+    const broken = fakeGitConfig({}, { failSet: new Set(["core.hooksPath"]) });
+    expect(claimGlobalHooksPath(hd, broken.ctx)).toBe("failed");
+    expect(broken.store.has("core.hooksPath")).toBe(false);
+  });
+
+  test("releaseGlobalHooksPath reports released, kept-other-hooks, not-managed, and failed", () => {
+    const s = scratchRepo("install-release");
     try {
-      spawnSync("git", ["config", "--global", "hoosky.hooksPathManaged", "/tmp/legacy"], {
-        env: s.env as Record<string, string>,
+      const hd = s.home;
+
+      const owned = fakeGitConfig({ "core.hooksPath": hd, "quad.hooksPathManaged": hd });
+      expect(releaseGlobalHooksPath(hd, owned.ctx)).toBe("released");
+      expect(owned.store.has("core.hooksPath")).toBe(false);
+      expect(owned.store.has("quad.hooksPathManaged")).toBe(false);
+
+      writeFileSync(join(hd, "other-hook"), "x\n");
+      const shared = fakeGitConfig({ "core.hooksPath": hd, "quad.hooksPathManaged": hd });
+      expect(releaseGlobalHooksPath(hd, shared.ctx)).toBe("kept-other-hooks");
+      expect(shared.store.get("core.hooksPath")).toBe(hd);
+      rmSync(join(hd, "other-hook"));
+
+      const foreign = fakeGitConfig({
+        "core.hooksPath": hd,
+        "quad.hooksPathManaged": "/elsewhere",
       });
-      const r = spawnSync(
-        "bun",
-        [
-          "-e",
-          'import { managedHooksDir } from "./src/installer/hooks-path.ts"; process.stdout.write(managedHooksDir())',
-        ],
-        { cwd: ROOT, env: s.env as Record<string, string>, encoding: "utf8" },
+      expect(releaseGlobalHooksPath(hd, foreign.ctx)).toBe("not-managed");
+
+      const broken = fakeGitConfig(
+        { "core.hooksPath": hd, "quad.hooksPathManaged": hd },
+        { failUnset: new Set(["core.hooksPath"]) },
       );
-      expect(r.status).toBe(0);
-      expect(r.stdout).toBe("");
+      expect(releaseGlobalHooksPath(hd, broken.ctx)).toBe("failed");
+      expect(broken.store.get("core.hooksPath")).toBe(hd);
     } finally {
       s.cleanup();
     }

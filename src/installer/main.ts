@@ -4,7 +4,6 @@
  * and installs it. Default: global hooks dir. --dir/--all target specific repos.
  */
 import { spawnSync } from "node:child_process";
-import { runGit } from "../shared/git";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 
 import { downloadVerified, fetchText, publishedSum, rawBase, sha256File } from "./checksum";
@@ -13,10 +12,12 @@ import {
   err,
   globalHooksDir,
   HOOK_NAME,
+  hooksPathContext,
   looksLikeQuadHook,
   managedHooksDir,
   releaseGlobalHooksPath,
   repoHooksDir,
+  type HooksPathContext,
 } from "./hooks-path";
 
 // install.sh owns the release tag and exports QUAD_TAG before exec'ing this module.
@@ -127,10 +128,10 @@ export function parseArgs(argv: string[]): ParseResult {
   return { type: "options", options: opts };
 }
 
-function discoverRepos(opts: Options): string[] {
+function discoverRepos(opts: Options, ctx: HooksPathContext): string[] {
   if (opts.dirs.length > 0) return [...new Set(opts.dirs)].sort();
   const roots = new Set<string>();
-  const top = runGit(["-C", opts.allRoot, "rev-parse", "--show-toplevel"]).stdout;
+  const top = ctx.runGit(["-C", opts.allRoot, "rev-parse", "--show-toplevel"]).stdout;
   if (top) roots.add(top);
   const r = spawnSync("find", [opts.allRoot, "-name", ".git", "-prune", "-print"], {
     encoding: "utf8",
@@ -142,7 +143,7 @@ function discoverRepos(opts: Options): string[] {
     }
   }
   return [...roots]
-    .filter((d) => runGit(["-C", d, "rev-parse", "--git-path", "hooks"]).stdout !== "")
+    .filter((d) => ctx.runGit(["-C", d, "rev-parse", "--git-path", "hooks"]).stdout !== "")
     .sort();
 }
 
@@ -157,8 +158,9 @@ function uninstallOne(
   target: string,
   hookSum: string,
   force: boolean,
+  ctx: HooksPathContext,
 ): boolean {
-  const hd = kind === "global" ? target : repoHooksDir(target);
+  const hd = kind === "global" ? target : repoHooksDir(target, ctx);
   if (!hd) {
     err(`${target}: not a git repository; skipping`);
     return false;
@@ -168,8 +170,8 @@ function uninstallOne(
   const ts = beforeTs();
 
   if (!existsSync(dest)) {
-    if (kind === "global" && managedHooksDir() === hd) {
-      releaseGlobalHooksPath(hd);
+    if (kind === "global" && managedHooksDir(ctx) === hd) {
+      releaseGlobalHooksPath(hd, ctx);
       process.stdout.write(
         `${label}: no hook file at ${dest}; removing the global hooksPath quad set\n`,
       );
@@ -195,7 +197,7 @@ function uninstallOne(
     return false;
   }
   process.stdout.write(`${label}: uninstalled (moved to ${HOOK_NAME}.uninstalled.${ts})\n`);
-  if (kind === "global") return releaseGlobalHooksPath(hd);
+  if (kind === "global") return releaseGlobalHooksPath(hd, ctx) !== "failed";
   return true;
 }
 
@@ -205,8 +207,9 @@ function installOne(
   hookSum: string,
   force: boolean,
   downloaded: Uint8Array | null,
+  ctx: HooksPathContext,
 ): boolean {
-  const hd = kind === "global" ? target : repoHooksDir(target);
+  const hd = kind === "global" ? target : repoHooksDir(target, ctx);
   if (!hd) {
     err(`${target}: not a git repository; skipping`);
     return false;
@@ -252,7 +255,7 @@ function installOne(
     return false;
   }
   process.stdout.write(`${label}: quad installed (hook: ${dest})\n`);
-  if (kind === "global") return claimGlobalHooksPath(hd);
+  if (kind === "global") return claimGlobalHooksPath(hd, ctx) !== "failed";
   return true;
 }
 
@@ -275,8 +278,9 @@ export async function run(argv: string[], env: NodeJS.ProcessEnv = process.env):
     return 2;
   }
   const opts = parsed.options;
+  const ctx = hooksPathContext(env);
 
-  if (!runGit(["--version"]).ok) {
+  if (!ctx.runGit(["--version"]).ok) {
     err("'git' not found; install it and retry");
     return 1;
   }
@@ -306,17 +310,17 @@ export async function run(argv: string[], env: NodeJS.ProcessEnv = process.env):
   let rc = 0;
   const applyOne = (kind: "global" | "repo", target: string): void => {
     const ok = opts.uninstall
-      ? uninstallOne(kind, target, hookSum, opts.force)
-      : installOne(kind, target, hookSum, opts.force, downloaded);
+      ? uninstallOne(kind, target, hookSum, opts.force, ctx)
+      : installOne(kind, target, hookSum, opts.force, downloaded, ctx);
     if (!ok) rc = 1;
   };
   if (opts.global || (opts.dirs.length === 0 && !opts.allRoot)) {
-    const gh = globalHooksDir(env);
+    const gh = globalHooksDir(ctx);
     if (!gh) return 1;
     applyOne("global", gh);
   } else {
     let found = 0;
-    for (const repo of discoverRepos(opts)) {
+    for (const repo of discoverRepos(opts, ctx)) {
       if (!repo) continue;
       found = 1;
       applyOne("repo", repo);

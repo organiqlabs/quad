@@ -7,10 +7,11 @@ export type GitRun = { ok: boolean; stdout: string };
 /**
  * Run `git` and return utf8 stdout with trailing newlines stripped (the shell
  * `$(...)` convention). `ok` is false and `stdout` is empty on spawn error or
- * a nonzero exit.
+ * a nonzero exit. `env`, when given, replaces the child environment outright
+ * (spawnSync semantics); omit it to inherit `process.env`.
  */
-export function runGit(args: string[], cwd?: string): GitRun {
-  const r = spawnSync("git", args, { encoding: "utf8", cwd });
+export function runGit(args: string[], cwd?: string, env?: NodeJS.ProcessEnv): GitRun {
+  const r = spawnSync("git", args, { encoding: "utf8", cwd, env });
   if (r.error || r.status !== 0) return { ok: false, stdout: "" };
   return { ok: true, stdout: r.stdout.replace(/\n+$/, "") };
 }

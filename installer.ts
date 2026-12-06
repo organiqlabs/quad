@@ -3,17 +3,6 @@
 
 // src/installer/main.ts
 import { spawnSync as spawnSync2 } from "child_process";
-
-// src/shared/git.ts
-import { spawnSync } from "child_process";
-function runGit(args, cwd) {
-  const r = spawnSync("git", args, { encoding: "utf8", cwd });
-  if (r.error || r.status !== 0)
-    return { ok: false, stdout: "" };
-  return { ok: true, stdout: r.stdout.replace(/\n+$/, "") };
-}
-
-// src/installer/main.ts
 import { chmodSync, copyFileSync, existsSync as existsSync2, mkdirSync, renameSync, writeFileSync } from "fs";
 
 // src/installer/checksum.ts
@@ -56,14 +45,28 @@ async function downloadVerified(raw, filename, expected) {
 // src/installer/hooks-path.ts
 import { existsSync, readdirSync, readFileSync as readFileSync2 } from "fs";
 import { resolve } from "path";
+
+// src/shared/git.ts
+import { spawnSync } from "child_process";
+function runGit(args, cwd, env) {
+  const r = spawnSync("git", args, { encoding: "utf8", cwd, env });
+  if (r.error || r.status !== 0)
+    return { ok: false, stdout: "" };
+  return { ok: true, stdout: r.stdout.replace(/\n+$/, "") };
+}
+
+// src/installer/hooks-path.ts
 var HOOK_NAME = "prepare-commit-msg";
 var MANAGED_KEY = "quad.hooksPathManaged";
 function err(message) {
   process.stderr.write(`quad-install: ${message}
 `);
 }
-function gitConfig(args) {
-  return runGit(["config", "--global", ...args]).stdout;
+function hooksPathContext(env = process.env) {
+  return { env, runGit: (args) => runGit(args, undefined, env) };
+}
+function gitConfig(ctx, args) {
+  return ctx.runGit(["config", "--global", ...args]);
 }
 function requireHome(env) {
   if (!env.HOME) {
@@ -83,8 +86,9 @@ function expandHooksPath(value, env) {
     return value;
   return null;
 }
-function globalHooksDir(env) {
-  const hp = gitConfig(["core.hooksPath"]);
+function globalHooksDir(ctx) {
+  const { env } = ctx;
+  const hp = gitConfig(ctx, ["core.hooksPath"]).stdout;
   if (hp) {
     const expanded = expandHooksPath(hp, env);
     if (!expanded) {
@@ -106,49 +110,51 @@ function globalHooksDir(env) {
   }
   return `${xdg}/git/hooks`;
 }
-function managedHooksDir() {
-  return gitConfig([MANAGED_KEY]);
+function managedHooksDir(ctx = hooksPathContext()) {
+  return gitConfig(ctx, [MANAGED_KEY]).stdout;
 }
-function claimGlobalHooksPath(hd) {
-  if (runGit(["config", "--global", "core.hooksPath"]).ok)
-    return true;
-  if (!runGit(["config", "--global", "core.hooksPath", hd]).ok) {
+function claimGlobalHooksPath(hd, ctx = hooksPathContext()) {
+  if (gitConfig(ctx, ["core.hooksPath"]).ok)
+    return "already-set";
+  if (!gitConfig(ctx, ["core.hooksPath", hd]).ok) {
     err(`installed, but could not set global core.hooksPath; run: git config --global core.hooksPath '${hd}'`);
-    return false;
+    return "failed";
   }
   err("WARNING: global core.hooksPath makes Git ignore every repository's .git/hooks directory.");
   err("WARNING: pre-existing repo-local hooks will stop running; use --dir PATH or --all ROOT for a narrower install.");
   err(`set global core.hooksPath to ${hd} \u2014 quad now runs in every git repository`);
-  if (!runGit(["config", "--global", MANAGED_KEY, hd]).ok) {
+  if (!gitConfig(ctx, [MANAGED_KEY, hd]).ok) {
     err("note: could not record ownership of core.hooksPath; --uninstall will leave it in place");
   }
-  return true;
+  return "claimed";
 }
-function releaseGlobalHooksPath(hd) {
-  const cur = gitConfig(["core.hooksPath"]);
-  const managed = managedHooksDir();
-  const expanded = cur ? expandHooksPath(cur, process.env) : "";
+function releaseGlobalHooksPath(hd, ctx = hooksPathContext()) {
+  const cur = gitConfig(ctx, ["core.hooksPath"]).stdout;
+  const managed = managedHooksDir(ctx);
+  const expanded = cur ? expandHooksPath(cur, ctx.env) : "";
   if (managed && managed === hd && expanded === hd) {
     const others = existsSync(hd) ? readdirSync(hd).filter((name) => !name.startsWith(HOOK_NAME)) : [];
     if (others.length === 0) {
-      gitConfig(["--unset", MANAGED_KEY]);
-      if (runGit(["config", "--global", "--unset", "core.hooksPath"]).ok) {
+      if (!gitConfig(ctx, ["--unset", MANAGED_KEY]).ok) {
+        err("note: could not clear the quad ownership record for core.hooksPath");
+      }
+      if (gitConfig(ctx, ["--unset", "core.hooksPath"]).ok) {
         err("removed the global core.hooksPath quad set \u2014 per-repo .git/hooks are active again");
-        return true;
+        return "released";
       }
       err("could not unset global core.hooksPath; restore per-repo hooks with: git config --global --unset core.hooksPath");
-      return false;
+      return "failed";
     }
     err(`note: global core.hooksPath still points at ${hd} (other hooks live there); restore per-repo hooks with: git config --global --unset core.hooksPath`);
-    return true;
+    return "kept-other-hooks";
   }
   if (cur && expanded === hd) {
     err(`note: global core.hooksPath still points at ${hd}; restore per-repo hooks with: git config --global --unset core.hooksPath`);
   }
-  return true;
+  return "not-managed";
 }
-function repoHooksDir(repo) {
-  const hd = runGit(["-C", repo, "rev-parse", "--git-path", "hooks"]).stdout;
+function repoHooksDir(repo, ctx = hooksPathContext()) {
+  const hd = ctx.runGit(["-C", repo, "rev-parse", "--git-path", "hooks"]).stdout;
   if (!hd)
     return null;
   return hd.startsWith("/") ? hd : resolve(repo, hd);
@@ -244,11 +250,11 @@ function parseArgs(argv) {
   }
   return { type: "options", options: opts };
 }
-function discoverRepos(opts) {
+function discoverRepos(opts, ctx) {
   if (opts.dirs.length > 0)
     return [...new Set(opts.dirs)].sort();
   const roots = new Set;
-  const top = runGit(["-C", opts.allRoot, "rev-parse", "--show-toplevel"]).stdout;
+  const top = ctx.runGit(["-C", opts.allRoot, "rev-parse", "--show-toplevel"]).stdout;
   if (top)
     roots.add(top);
   const r = spawnSync2("find", [opts.allRoot, "-name", ".git", "-prune", "-print"], {
@@ -262,15 +268,15 @@ function discoverRepos(opts) {
       roots.add(line.replace(/\/\.git$/, ""));
     }
   }
-  return [...roots].filter((d) => runGit(["-C", d, "rev-parse", "--git-path", "hooks"]).stdout !== "").sort();
+  return [...roots].filter((d) => ctx.runGit(["-C", d, "rev-parse", "--git-path", "hooks"]).stdout !== "").sort();
 }
 function beforeTs() {
   const d = new Date;
   const p = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}-${process.pid}`;
 }
-function uninstallOne(kind, target, hookSum, force) {
-  const hd = kind === "global" ? target : repoHooksDir(target);
+function uninstallOne(kind, target, hookSum, force, ctx) {
+  const hd = kind === "global" ? target : repoHooksDir(target, ctx);
   if (!hd) {
     err(`${target}: not a git repository; skipping`);
     return false;
@@ -279,8 +285,8 @@ function uninstallOne(kind, target, hookSum, force) {
   const dest = `${hd}/${HOOK_NAME}`;
   const ts = beforeTs();
   if (!existsSync2(dest)) {
-    if (kind === "global" && managedHooksDir() === hd) {
-      releaseGlobalHooksPath(hd);
+    if (kind === "global" && managedHooksDir(ctx) === hd) {
+      releaseGlobalHooksPath(hd, ctx);
       process.stdout.write(`${label}: no hook file at ${dest}; removing the global hooksPath quad set
 `);
     } else {
@@ -306,11 +312,11 @@ function uninstallOne(kind, target, hookSum, force) {
   process.stdout.write(`${label}: uninstalled (moved to ${HOOK_NAME}.uninstalled.${ts})
 `);
   if (kind === "global")
-    return releaseGlobalHooksPath(hd);
+    return releaseGlobalHooksPath(hd, ctx) !== "failed";
   return true;
 }
-function installOne(kind, target, hookSum, force, downloaded) {
-  const hd = kind === "global" ? target : repoHooksDir(target);
+function installOne(kind, target, hookSum, force, downloaded, ctx) {
+  const hd = kind === "global" ? target : repoHooksDir(target, ctx);
   if (!hd) {
     err(`${target}: not a git repository; skipping`);
     return false;
@@ -355,7 +361,7 @@ function installOne(kind, target, hookSum, force, downloaded) {
   process.stdout.write(`${label}: quad installed (hook: ${dest})
 `);
   if (kind === "global")
-    return claimGlobalHooksPath(hd);
+    return claimGlobalHooksPath(hd, ctx) !== "failed";
   return true;
 }
 async function run(argv, env = process.env) {
@@ -374,7 +380,8 @@ async function run(argv, env = process.env) {
     return 2;
   }
   const opts = parsed.options;
-  if (!runGit(["--version"]).ok) {
+  const ctx = hooksPathContext(env);
+  if (!ctx.runGit(["--version"]).ok) {
     err("'git' not found; install it and retry");
     return 1;
   }
@@ -398,18 +405,18 @@ async function run(argv, env = process.env) {
   }
   let rc = 0;
   const applyOne = (kind, target) => {
-    const ok = opts.uninstall ? uninstallOne(kind, target, hookSum, opts.force) : installOne(kind, target, hookSum, opts.force, downloaded);
+    const ok = opts.uninstall ? uninstallOne(kind, target, hookSum, opts.force, ctx) : installOne(kind, target, hookSum, opts.force, downloaded, ctx);
     if (!ok)
       rc = 1;
   };
   if (opts.global || opts.dirs.length === 0 && !opts.allRoot) {
-    const gh = globalHooksDir(env);
+    const gh = globalHooksDir(ctx);
     if (!gh)
       return 1;
     applyOne("global", gh);
   } else {
     let found = 0;
-    for (const repo of discoverRepos(opts)) {
+    for (const repo of discoverRepos(opts, ctx)) {
       if (!repo)
         continue;
       found = 1;
