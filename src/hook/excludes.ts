@@ -1,7 +1,7 @@
 /**
  * Secret-exclude pathspecs baked into the hook at development time. The hook stays a
  * single self-contained file, so there is no runtime dependency on the registry.
- * Generated from secret-excludes.registry by `make generate-excludes`; never hand-edit.
+ * Generated from secret-excludes.registry by `bun run generate-excludes`; never hand-edit.
  */
 
 // BEGIN GENERATED EXCLUDES

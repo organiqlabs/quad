@@ -1,6 +1,6 @@
 /**
  * Regenerate every copy of the staged-diff deny-list from secret-excludes.registry.
- * Run via `make generate-excludes`; `make check-generated` runs --check.
+ * Run via `bun run generate-excludes`; `bun run check-generated` runs --check.
  * The registry is the only source of truth; generated blocks are never hand-edited.
  */
 import { readFileSync, writeFileSync } from "node:fs";
@@ -88,7 +88,7 @@ for (const key of Object.keys(files) as (keyof typeof files)[]) {
   if (check) {
     if (out !== text) {
       process.stderr.write(
-        `generate-excludes: generated block is stale in ${path} (run make generate-excludes)\n`,
+        `generate-excludes: generated block is stale in ${path} (run bun run generate-excludes)\n`,
       );
       failed = true;
     }

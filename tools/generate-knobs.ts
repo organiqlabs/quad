@@ -130,7 +130,7 @@ for (const [path, begin, end, payload] of [
   if (check) {
     if (out !== text) {
       process.stderr.write(
-        `generate-knobs: generated block is stale in ${path} (run make generate-knobs)\n`,
+        `generate-knobs: generated block is stale in ${path} (run bun run generate-knobs)\n`,
       );
       failed = true;
     }

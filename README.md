@@ -159,29 +159,30 @@ The exclude list deliberately errs on the safe side: a legitimate file whose nam
 exclude pattern (e.g. `*secrets.*`) is kept out of the payload — that is intentional. `.git` history and
 hook files are not part of the payload, and the API key is never exposed in `ps` output.
 The list above is generated from [secret-excludes.registry](secret-excludes.registry); edit the
-registry and run `make generate-excludes`, never the generated block.
+registry and run `bun run generate-excludes`, never the generated block.
 
 ## Development
 
-The [Makefile](Makefile) is the single source of truth for the install and verification
-commands. Run every local gate with:
+The [package.json](package.json) scripts — each a one-line delegation to a `tools/*.ts`
+gate — are the single source of truth for the install and verification commands. Run every
+local gate with:
 
 ```sh
-make test                  # syntax, generated-block drift, version, suites, checksums, bundle drift
-make generate-excludes     # regenerate the four deny-list copies from the registry
-make generate-knobs        # regenerate knob docs from the hook constants
-make check-installed-hook  # dogfooding: does the installed hook match checksums.txt?
-make help                  # all targets (install, uninstall, checksums, ...)
+bun run test                  # syntax, generated-block drift, version, suites, checksums, bundle drift
+bun run generate-excludes     # regenerate the four deny-list copies from the registry
+bun run generate-knobs        # regenerate knob docs from the hook constants
+bun run check-installed-hook  # dogfooding: does the installed hook match checksums.txt?
+bun run help                  # all targets (install, uninstall, checksums, ...)
 ```
 
-After pushing a release tag, run `make check-release` (network): it fetches `checksums.txt`,
+After pushing a release tag, run `bun run check-release` (network): it fetches `checksums.txt`,
 `install.sh`, `prepare-commit-msg` and `installer.ts` from `TAG`, verifies the published hashes
 for the three checksummed artifacts, and performs
 a throwaway `--dir` install in a scratch repo. [RELEASING.md](RELEASING.md) requires it; it is
-deliberately outside `make test`, which stays offline.
+deliberately outside `bun run test`, which stays offline.
 
-From a checkout, `make install` runs the installer (global by default); pass
-`make install ARGS="--dir PATH"` for a narrower scope. The plain `curl … | bash` command
+From a checkout, `bun run install` runs the installer (global by default); pass
+`bun run install -- --dir PATH` for a narrower scope. The plain `curl … | bash` command
 above remains the way to install without a checkout.
 
 Deps: `bash` (install/bootstrap) and **Bun 1.4+** (hook and installer runtime). The hook
@@ -191,11 +192,11 @@ blocking the commit. The API key goes in the request header, never in process ar
 
 The installer bootstrap needs `curl`, `git`, `awk`, and `sha256sum` (or `shasum` on
 BSD/macOS) for the piped install; a checkout uses the local TypeScript sources and only
-needs `git`. `make test` runs `bun check`, `bun fmt --check`, the generators in check mode,
+needs `git`. `bun run test` runs `bun check`, `bun fmt --check`, the generators in check mode,
 the version checker and its suite, a checksum diff, a bundle-drift check (fresh rebuild in a
 scratch dir byte-compared with the published bundles), and the `bun test` suites. No CI and
-no runtime npm dependencies (`@types/bun` is a dev-only type package). `make check-release`
-needs network access and also uses `grep`, `mktemp` and `cmp`.
+no runtime npm dependencies (`@types/bun` is a dev-only type package). `bun run check-release`
+needs network access and also uses `curl` and `git` subprocesses.
 
 Release procedure (bumping the tag, checksums, and docs): [RELEASING.md](RELEASING.md). `TAG` in
 `install.sh` is the single source of truth for the version; read it through

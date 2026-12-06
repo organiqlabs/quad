@@ -10,14 +10,15 @@ the default). Plus `src/` (hook, installer, and shared TypeScript sources), `tes
 suites), `tools/` (Bun generators, checker, and bundle builders), `README.md`, `.gitignore`,
 `.gitattributes`, `LICENSE` (MIT), and `checksums.txt` (published sha256 of all three published
 artifacts — `prepare-commit-msg`, `install.sh`, `installer.ts` — read from the tag at install
-time; regenerate after any edit to any of them with `make checksums`). Local quality findings
+time; regenerate after any edit to any of them with `bun run checksums`). Local quality findings
 live in the gitignored `.specify/extensions/pomona/tasks.md` queue, consumed via
 `SPECIFY_FEATURE_DIRECTORY=.specify/extensions/pomona /speckit.implement` — local state, not
-shipped. Git repo, branch `main`; no CI or build beyond the Makefile. Don't invent
+shipped. Git repo, branch `main`; no CI — every gate is a `tools/*.ts` script invoked
+through package.json scripts. Don't invent
 toolchain commands. This repo is published as `organiqlabs/quad` — `install.sh`
 downloads the release tag defined by `TAG` in `install.sh`, not the worktree. See
 `RELEASING.md` for the release procedure; `TAG` is the single source of truth and
-`make check-version` verifies the release-bearing files (`install.sh`, `README.md`,
+`bun run check-version` verifies the release-bearing files (`install.sh`, `README.md`,
 `src/installer/main.ts`, `src/installer/checksum.ts`) match it.
 Read the tag through `bash install.sh --print-tag`; `tools/check-version.ts` and its suite consume
 that stable reader instead of parsing the assignment.
@@ -72,7 +73,7 @@ Unrelated docs may quote historical versions without blocking a bump.
   exclude pattern (e.g. `*secrets.*`) is kept out of the payload; tightening it risks leaking a real
   credential. Keep these intact — they exist so secrets never reach the API.
   `tests/sentinels.test.ts` has the generated sentinel matrix. The list and the
-  sentinel matrix are generated from `secret-excludes.registry` by `make generate-excludes`;
+  sentinel matrix are generated from `secret-excludes.registry` by `bun run generate-excludes`;
   edit only the registry, never the generated blocks.
 
 - API key goes in the request header, never argv (keeps it out of `ps`). Don't "simplify" this.
@@ -116,34 +117,35 @@ Unrelated docs may quote historical versions without blocking a bump.
 
 ## Verify
 
-- `make test` is the single source of truth for all local gates (defined in `Makefile`);
-  `make help` lists the install/uninstall/checksums/generate-excludes/check-installed-hook
-  and check-release targets. Don't add a new install or test command to the docs without
-  adding a Makefile target first.
-- `make check-installed-hook` is the dogfooding drift guard: it compares the
+- `bun run test` is the single source of truth for all local gates (package.json scripts,
+  each delegating one line to a `tools/*.ts` gate); `bun run help` lists the
+  install/uninstall/checksums/generate-excludes/check-installed-hook and check-release
+  commands. Don't add a new install or test command to the docs without adding its
+  `tools/*.ts` script and package.json script first.
+- `bun run check-installed-hook` is the dogfooding drift guard: it compares the
   hooksPath-resolved installed hook against the published hash in `checksums.txt`. It is
-  environment-dependent and deliberately outside `make test`. If it reports STALE, refresh
+  environment-dependent and deliberately outside `bun run test`. If it reports STALE, refresh
   the local copy with `install -m755 prepare-commit-msg "$(git rev-parse --git-path hooks)/prepare-commit-msg"`.
-- `make check-release` is the network release gate: it reads `TAG` via
+- `bun run check-release` is the network release gate: it reads `TAG` via
   `bash install.sh --print-tag`, fetches `checksums.txt`, `install.sh`, `installer.ts` and
   `prepare-commit-msg` from that tag, verifies the published hashes, and performs a
   throwaway `--dir` install in a scratch repo. It requires network access and
-  `curl`, `git`, `awk`, `grep`, `mktemp` and `cmp`. Run it after pushing a tag; it is
-  required by `RELEASING.md` and deliberately outside `make test` (offline).
+  `curl`/`git` subprocesses. Run it after pushing a tag; it is
+  required by `RELEASING.md` and deliberately outside `bun run test` (offline).
 - The secret deny-list has four generated copies: hook `EXCLUDES`, the README and AGENTS
   lists, and the sentinel fixture. `secret-excludes.registry` is the only source of truth;
-  `make generate-excludes` rewrites all four and `make check-generated` (part of `make test`)
+  `bun run generate-excludes` rewrites all four and `bun run check-generated` (part of `bun run test`)
   fails on a stale block. Never hand-edit a generated block. The hook stays self-contained,
   so the release has no runtime dependency on the registry.
 - The knob reference in README.md and AGENTS.md is generated from the constants in
-  `src/hook/knobs.ts` by `make generate-knobs`; `make check-generated` (part of `make test`)
+  `src/hook/knobs.ts` by `bun run generate-knobs`; `bun run check-generated` (part of `bun run test`)
   fails on a stale block. Edit the TypeScript constants, never the generated blocks.
 - Deps: `bash` for the install bootstrap and **Bun 1.4+** for the hook and installer. The
   hook is a single file: a POSIX sh preamble execs Bun; with no Bun on `PATH` it warns and
   exits 0. The API key travels in the request header, never argv. The bootstrap needs
   `curl`, `git`, `awk` and `sha256sum`/`shasum` for piped installs; a checkout only needs
   `git`. The hook only shells out to git.
-- `make test` runs `bun check`, `bun fmt --check src tools tests`, both generators in check
+- `bun run test` runs `bun check`, `bun fmt --check src tools tests`, both generators in check
   mode, the version checker and its suite, a checksum recompute/diff, a bundle-drift check
   (`check-bundles`: rebuild both published bundles from `src/` in a scratch dir and byte-compare),
   and the `bun test` hook and installer suites. The version suite builds scratch git repos (no network) and

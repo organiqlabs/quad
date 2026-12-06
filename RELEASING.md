@@ -22,7 +22,7 @@ Both keep a baked fallback for a standalone `bun installer.ts --print-tag`; thos
 release-bearing too.
 
 The other release-bearing files are `README.md` (two GitHub URLs) and the embedded fallbacks
-in `src/installer/main.ts` and `src/installer/checksum.ts`. `make check-version` scans exactly
+in `src/installer/main.ts` and `src/installer/checksum.ts`. `bun run check-version` scans exactly
 `install.sh`, `README.md`, `src/installer/main.ts` and `src/installer/checksum.ts` (the allowlist
 in `tools/check-version.ts`); it fails if any disagrees with `TAG`. Unrelated tracked docs may
 quote historical versions without blocking a bump, so no exemption edits are needed when
@@ -55,27 +55,27 @@ Confirm the reader agrees before moving on: `bash install.sh --print-tag` must p
    tag in `src/installer/checksum.ts` (`env.QUAD_TAG ?? "vX.Y.Z"`). Then confirm nothing drifted:
 
    ```sh
-   make check-version        # all release references match TAG=vX.Y.Z
+   bun run check-version        # all release references match TAG=vX.Y.Z
    ```
 
 3. **Land the code changes** for the release (hook and/or installer). Rebuild the published
-   artifacts first: `make build`. This bundles the TypeScript hook and installer into
+   artifacts first: `bun run build`. This bundles the TypeScript hook and installer into
    `prepare-commit-msg` and `installer.ts`. If `install.sh` changed, re-check
-   `make install ARGS='--help'` — the examples must show the new tag.
+   `bun run install -- --help` — the examples must show the new tag.
 
 4. **Regenerate the published checksums.** This is mandatory after _any_ edit to
    `prepare-commit-msg`, `install.sh` or `installer.ts`; a stale hash makes the installer
    reject the hook for every user. `checksums.txt` covers all three artifacts:
 
    ```sh
-   make checksums
+   bun run checksums
    ```
 
-5. **Run every gate.** Stop on the first red check — the Makefile is the single source of
-   truth for these commands:
+5. **Run every gate.** Stop on the first red check — the package.json scripts are the single
+   source of truth for these commands:
 
    ```sh
-   make test
+   bun run test
    ```
 
 6. **Commit** the hook, installer bundle, docs, and `checksums.txt` together. The commit is what
@@ -103,23 +103,23 @@ Confirm the reader agrees before moving on: `bash install.sh --print-tag` must p
    from this tree, so passing it proves nothing about what was pushed. Run the network gate:
 
    ```sh
-   make check-release
+   bun run check-release
    ```
 
    It reads `TAG` through `bash install.sh --print-tag`, fetches `checksums.txt`,
    `install.sh`, `prepare-commit-msg` and `installer.ts` from that tag, verifies the published
    hashes for the three checksummed artifacts, and does a throwaway
    `--dir` install in a scratch repo so the installer's own checksum verification runs against
-   the pushed files. It needs network access and is deliberately outside `make test`; a red
+   the pushed files. It needs network access and is deliberately outside `bun run test`; a red
    result means the tag is not safe to announce.
 
 ## Checklist
 
-- [ ] `TAG` bumped; `make check-version` green
+- [ ] `TAG` bumped; `bun run check-version` green
 - [ ] `README.md` URLs updated
-- [ ] `make build` run after the last TypeScript edit
+- [ ] `bun run build` run after the last TypeScript edit
 - [ ] `checksums.txt` regenerated after the last artifact edit
-- [ ] `make test` green (all gates)
+- [ ] `bun run test` green (all gates)
 - [ ] Commit contains everything above
 - [ ] Tag points at that commit and is pushed
-- [ ] Published tag verified (`make check-release` green)
+- [ ] Published tag verified (`bun run check-release` green)
