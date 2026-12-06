@@ -135,8 +135,8 @@ function resolveKnobs(env) {
 
 // src/shared/git.ts
 import { spawnSync } from "child_process";
-function runGit(args, cwd) {
-  const r = spawnSync("git", args, { encoding: "utf8", cwd });
+function runGit(args, cwd, env) {
+  const r = spawnSync("git", args, { encoding: "utf8", cwd, env });
   if (r.error || r.status !== 0)
     return { ok: false, stdout: "" };
   return { ok: true, stdout: r.stdout.replace(/\n+$/, "") };

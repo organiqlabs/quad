@@ -167,7 +167,7 @@ The [Makefile](Makefile) is the single source of truth for the install and verif
 commands. Run every local gate with:
 
 ```sh
-make test                  # syntax, generated-block drift, version, suites, checksums
+make test                  # syntax, generated-block drift, version, suites, checksums, bundle drift
 make generate-excludes     # regenerate the four deny-list copies from the registry
 make generate-knobs        # regenerate knob docs from the hook constants
 make check-installed-hook  # dogfooding: does the installed hook match checksums.txt?
@@ -192,7 +192,8 @@ blocking the commit. The API key goes in the request header, never in process ar
 The installer bootstrap needs `curl`, `git`, `awk`, and `sha256sum` (or `shasum` on
 BSD/macOS) for the piped install; a checkout uses the local TypeScript sources and only
 needs `git`. `make test` runs `bun check`, `bun fmt --check`, the generators in check mode,
-the version checker and its suite, a checksum diff, and the `bun test` suites. No CI and
+the version checker and its suite, a checksum diff, a bundle-drift check (fresh rebuild in a
+scratch dir byte-compared with the published bundles), and the `bun test` suites. No CI and
 no runtime npm dependencies (`@types/bun` is a dev-only type package). `make check-release`
 needs network access and also uses `grep`, `mktemp` and `cmp`.
 

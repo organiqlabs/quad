@@ -15,7 +15,7 @@ REGISTRY     := secret-excludes.registry
 RAW_URL := https://raw.githubusercontent.com/organiqlabs/quad
 SHA256       := $(shell if command -v sha256sum >/dev/null 2>&1; then printf sha256sum; else printf 'shasum -a 256'; fi)
 
-.PHONY: help build check-syntax check-generated generate-excludes generate-knobs check-version check-version-test check-hook check-install check-parity check-checksums check-installed-hook check-release test checksums install uninstall
+.PHONY: help build check-syntax check-generated generate-excludes generate-knobs check-version check-version-test check-hook check-install check-parity check-checksums check-bundles check-installed-hook check-release test checksums install uninstall
 
 help:  ## list targets
 	@printf 'quad targets (single source of truth for install/test):\n'
@@ -24,6 +24,7 @@ help:  ## list targets
 	@printf '  make generate-excludes     regenerate deny-list copies from secret-excludes.registry\n'
 	@printf '  make generate-knobs        regenerate knob docs from hook constants\n'
 	@printf '  make checksums             regenerate checksums.txt after an artifact edit\n'
+	@printf '  make check-bundles         verify published bundles match a fresh rebuild from src/\n'
 	@printf '  make install [ARGS]        run install.sh (global by default)\n'
 	@printf '  make uninstall [ARGS]      run install.sh --uninstall (e.g. ARGS="--dir PATH")\n'
 	@printf '  make check-installed-hook  verify the installed hook matches checksums.txt\n'
@@ -66,6 +67,19 @@ check-parity:  ## differential and security suites (no network)
 
 check-checksums:  ## published hashes match the working-tree artifacts
 	$(SHA256) $(HOOK) $(INSTALLER) $(INSTALLER_TS) | diff - $(CHECKSUMS)
+
+check-bundles:  ## published bundles byte-match a fresh rebuild from src/ (scratch copy)
+	@set -eu; \
+	tmp="$$(mktemp -d)"; \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	cp -R src tools "$$tmp/"; \
+	( cd "$$tmp" && bun run tools/build-hook.ts >/dev/null && bun run tools/build-installer.ts >/dev/null ); \
+	for f in $(HOOK) $(INSTALLER_TS); do \
+	  if ! cmp -s "$$f" "$$tmp/$$f"; then \
+	    printf 'check-bundles: %s is stale relative to src/; run `make build` then `make checksums`\n' "$$f" >&2; exit 1; \
+	  fi; \
+	done; \
+	printf 'check-bundles: published bundles match a fresh rebuild\n'
 
 INSTALLED_HOOK := $(shell git rev-parse --git-path hooks)/prepare-commit-msg
 check-installed-hook:  ## installed hook matches the published checksum
@@ -125,7 +139,7 @@ check-release: ## verify published TAG artifacts (network; required before annou
 	fi; \
 	printf 'check-release: %s verified (published checksums and throwaway --dir install)\n' "$$tag"
 
-test: check-syntax check-generated check-version check-version-test check-checksums check-hook check-install check-parity  ## run every local gate
+test: check-syntax check-generated check-version check-version-test check-checksums check-bundles check-hook check-install check-parity  ## run every local gate
 
 checksums:  ## regenerate the published checksums
 	$(SHA256) $(HOOK) $(INSTALLER) $(INSTALLER_TS) > $(CHECKSUMS)

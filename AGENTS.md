@@ -140,8 +140,9 @@ Unrelated docs may quote historical versions without blocking a bump.
   `curl`, `git`, `awk` and `sha256sum`/`shasum` for piped installs; a checkout only needs
   `git`. The hook only shells out to git.
 - `make test` runs `bun check`, `bun fmt --check src tools tests`, both generators in check
-  mode, the version checker and its suite, a checksum recompute/diff, and the `bun test`
-  hook and installer suites. The version suite builds scratch git repos (no network) and
+  mode, the version checker and its suite, a checksum recompute/diff, a bundle-drift check
+  (`check-bundles`: rebuild both published bundles from `src/` in a scratch dir and byte-compare),
+  and the `bun test` hook and installer suites. The version suite builds scratch git repos (no network) and
   asserts the checker fails rather than passing vacuously when it cannot scan. The hook
   suites use a local stub server for the API, never touch the network, and run in temp git
   repos with isolated `GIT_CONFIG_NOSYSTEM`/`GIT_CONFIG_GLOBAL`.
